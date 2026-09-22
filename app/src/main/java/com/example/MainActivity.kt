@@ -47,6 +47,7 @@ class MainActivity : ComponentActivity() {
                 val diagnosticResult by viewModel.diagnosticResult.collectAsStateWithLifecycle()
                 val isDiagnosticLoading by viewModel.isDiagnosticLoading.collectAsStateWithLifecycle()
                 val diagnosticProgress by viewModel.diagnosticProgress.collectAsStateWithLifecycle()
+                val nodesList by viewModel.nodesList.collectAsStateWithLifecycle()
 
                 // Automatic Location Permission Popup on App Start
                 val context = LocalContext.current
@@ -144,6 +145,7 @@ class MainActivity : ComponentActivity() {
                                         progressPercent = diagnosticProgress,
                                         deviceIp = wifiInfo.ipAddress,
                                         language = language,
+                                        nodesList = nodesList,
                                         onRunDiagnostic = { mode -> viewModel.runDiagnostic(mode) }
                                     )
                                 }

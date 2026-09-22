@@ -166,9 +166,10 @@ data class DiagnosticWorkflowNode(
     val isReachable: Boolean = true,
     val isSkipped: Boolean = false,
     val isIcmpBlocked: Boolean = false,
-    val statusText: String = "স্বাভাবিক",
-    val statusLevel: String = "green", // "green", "red", "amber", "gray"
-    val iconType: String = "router"
+    val statusText: String = "অপেক্ষমান",
+    val statusLevel: String = "gray", // "green", "red", "amber", "gray"
+    val iconType: String = "router",
+    val id: String = "${stepNumber}_${title}"
 )
 
 data class DiagnosticResult(

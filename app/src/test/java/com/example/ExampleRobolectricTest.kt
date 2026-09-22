@@ -157,6 +157,7 @@ class ExampleRobolectricTest {
         maxMs = 18.2,
         packetLossPercent = 20.0,
         packetLossText = "20.0%",
+        received = 4,
         statusText = "সমস্যা",
         statusLevel = "red"
     )
@@ -198,5 +199,91 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(report.contains("rtt min/avg/max = 8.5/12.4/18.2 ms"))
     // Ensure skipped node was not included
     org.junit.Assert.assertFalse(report.contains("অতিরিক্ত নোড"))
+  }
+
+  @Test
+  fun `middle summary box displays failing node title and loss when upstream node fails`() {
+    val node3 = DiagnosticWorkflowNode(
+        stepNumber = 3,
+        title = "পরবর্তি ডিভাইস",
+        ip = "10.0.0.1",
+        latencyText = "5.0 ms",
+        packetLossPercent = 0.0,
+        packetLossText = "0.0%",
+        isReachable = true
+    )
+    val node4 = DiagnosticWorkflowNode(
+        stepNumber = 4,
+        title = "আপস্ট্রিম গেটওয়ে ২",
+        ip = "10.0.0.2",
+        latencyText = "20.0 ms",
+        packetLossPercent = 25.0,
+        packetLossText = "25.0%",
+        isReachable = true
+    )
+
+    val nodes = listOf(node3, node4)
+    val middleNodes = nodes.filter { it.stepNumber >= 3 && it.iconType != "internet" && it.title != "ইন্টারনেট" }
+    val firstFailingMiddleNode = middleNodes.firstOrNull { it.packetLossPercent > 3.0 && it.packetLossPercent < 100.0 }
+
+    val defaultMiddleNode = middleNodes.firstOrNull { it.stepNumber == 3 } ?: middleNodes.firstOrNull()
+    val middleBoxTitle = if (firstFailingMiddleNode != null) {
+        firstFailingMiddleNode.title
+    } else {
+        defaultMiddleNode?.title ?: "পরবর্তি ডিভাইস"
+    }
+    val middleBoxLossPercent = if (firstFailingMiddleNode != null) {
+        firstFailingMiddleNode.packetLossPercent
+    } else {
+        defaultMiddleNode?.packetLossPercent ?: 0.0
+    }
+    val isMiddleBoxProblem = firstFailingMiddleNode != null
+
+    assertEquals("আপস্ট্রিম গেটওয়ে ২", middleBoxTitle)
+    assertEquals(25.0, middleBoxLossPercent, 0.01)
+    org.junit.Assert.assertTrue(isMiddleBoxProblem)
+  }
+
+  @Test
+  fun `middle summary box defaults to node 3 and green state when all middle nodes are healthy`() {
+    val node3 = DiagnosticWorkflowNode(
+        stepNumber = 3,
+        title = "পরবর্তি ডিভাইস",
+        ip = "10.0.0.1",
+        latencyText = "5.0 ms",
+        packetLossPercent = 0.0,
+        packetLossText = "0.0%",
+        isReachable = true
+    )
+    val node4 = DiagnosticWorkflowNode(
+        stepNumber = 4,
+        title = "আপস্ট্রিম গেটওয়ে ২",
+        ip = "10.0.0.2",
+        latencyText = "12.0 ms",
+        packetLossPercent = 0.0,
+        packetLossText = "0.0%",
+        isReachable = true
+    )
+
+    val nodes = listOf(node3, node4)
+    val middleNodes = nodes.filter { it.stepNumber >= 3 && it.iconType != "internet" && it.title != "ইন্টারনেট" }
+    val firstFailingMiddleNode = middleNodes.firstOrNull { it.packetLossPercent > 3.0 && it.packetLossPercent < 100.0 }
+
+    val defaultMiddleNode = middleNodes.firstOrNull { it.stepNumber == 3 } ?: middleNodes.firstOrNull()
+    val middleBoxTitle = if (firstFailingMiddleNode != null) {
+        firstFailingMiddleNode.title
+    } else {
+        defaultMiddleNode?.title ?: "পরবর্তি ডিভাইস"
+    }
+    val middleBoxLossPercent = if (firstFailingMiddleNode != null) {
+        firstFailingMiddleNode.packetLossPercent
+    } else {
+        defaultMiddleNode?.packetLossPercent ?: 0.0
+    }
+    val isMiddleBoxProblem = firstFailingMiddleNode != null
+
+    assertEquals("পরবর্তি ডিভাইস", middleBoxTitle)
+    assertEquals(0.0, middleBoxLossPercent, 0.01)
+    org.junit.Assert.assertFalse(isMiddleBoxProblem)
   }
 }

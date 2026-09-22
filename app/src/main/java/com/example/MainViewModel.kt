@@ -70,6 +70,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _diagnosticProgress = MutableStateFlow(0)
     val diagnosticProgress = _diagnosticProgress.asStateFlow()
 
+    private val _scanProgress = MutableStateFlow(0f)
+    val scanProgress = _scanProgress.asStateFlow()
+
+    private val _nodesList = MutableStateFlow<List<DiagnosticWorkflowNode>>(emptyList())
+    val nodesList = _nodesList.asStateFlow()
+
     // Dialog state for server URL
     private val _showServerDialog = MutableStateFlow(false)
     val showServerDialog = _showServerDialog.asStateFlow()
@@ -219,22 +225,124 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         speedTestManager.stopSpeedTest()
     }
 
+    // --- Quick Diagnostic Coroutine Block ---
+    fun runQuickDiagnostic() {
+        runDiagnostic(DiagnosticMode.QUICK)
+    }
+
+    // --- Full Diagnostic Coroutine Block ---
+    fun runFullDiagnostic() {
+        runDiagnostic(DiagnosticMode.FULL)
+    }
+
     // --- Diagnostic ---
     fun runDiagnostic(mode: DiagnosticMode = DiagnosticMode.QUICK) {
+        // 1. BEFORE launching the coroutine or doing any discovery, explicitly reset ALL state variables
+        _diagnosticProgress.value = 0
+        _scanProgress.value = 0.0f
+        _diagnosticResult.value = null
+        _nodesList.value = emptyList()
+        _isDiagnosticLoading.value = false
+        _isScanning.value = false
+
         viewModelScope.launch {
+            val clientIp = _wifiInfo.value.ipAddress.ifBlank { "127.0.0.1" }
+            val initialPendingNodes = listOf(
+                DiagnosticWorkflowNode(
+                    stepNumber = 1,
+                    title = "আপনার ডিভাইস",
+                    ip = clientIp,
+                    latencyText = "অপেক্ষমান...",
+                    latencyMs = 0.0,
+                    packetLossPercent = 0.0,
+                    packetLossText = "0.0%",
+                    isReachable = true,
+                    statusText = "অপেক্ষমান",
+                    statusLevel = "gray",
+                    iconType = "device"
+                ),
+                DiagnosticWorkflowNode(
+                    stepNumber = 2,
+                    title = "হোম ওয়াইফাই রাউটার",
+                    ip = "192.168.0.1",
+                    latencyText = "অপেক্ষমান...",
+                    packetLossText = "0.0%",
+                    statusText = "অপেক্ষমান",
+                    statusLevel = "gray",
+                    iconType = "router"
+                ),
+                DiagnosticWorkflowNode(
+                    stepNumber = 3,
+                    title = "পরবর্তি ডিভাইস",
+                    ip = "অপেক্ষমান...",
+                    latencyText = "অপেক্ষমান...",
+                    packetLossText = "0.0%",
+                    statusText = "অপেক্ষমান",
+                    statusLevel = "gray",
+                    iconType = "device_next"
+                ),
+                DiagnosticWorkflowNode(
+                    stepNumber = 4,
+                    title = "আপস্ট্রিম গেটওয়ে ১",
+                    ip = "অপেক্ষমান...",
+                    latencyText = "অপেক্ষমান...",
+                    packetLossText = "0.0%",
+                    statusText = "অপেক্ষমান",
+                    statusLevel = "gray",
+                    iconType = "gateway"
+                ),
+                DiagnosticWorkflowNode(
+                    stepNumber = 5,
+                    title = "আপস্ট্রিম গেটওয়ে ২",
+                    ip = "অপেক্ষমান...",
+                    latencyText = "অপেক্ষমান...",
+                    packetLossText = "0.0%",
+                    statusText = "অপেক্ষমান",
+                    statusLevel = "gray",
+                    iconType = "gateway"
+                ),
+                DiagnosticWorkflowNode(
+                    stepNumber = 6,
+                    title = "ইন্টারনেট",
+                    ip = "8.8.8.8",
+                    latencyText = "অপেক্ষমান...",
+                    packetLossText = "0.0%",
+                    statusText = "অপেক্ষমান",
+                    statusLevel = "gray",
+                    iconType = "internet"
+                )
+            )
+
+            // 2. Clear old state and show initial pending workflow with local device waiting
+            _nodesList.value = initialPendingNodes
+            _diagnosticResult.value = DiagnosticResult(mode = mode, nodes = initialPendingNodes)
+
+            // 3. Only AFTER states are fully zeroed out, trigger isScanning/loading = true
             _isDiagnosticLoading.value = true
-            _diagnosticProgress.value = 0
-            _diagnosticResult.value = DiagnosticResult(mode = mode)
+            _isScanning.value = true
+
+            // Hybrid Smart Progress:
+            // Phase 1 (0% to 50%): Smart Trace Ticker moves towards 49%, skips wait instantly on traceroute finish
+            // Phase 2 (50% to 100%): Real Packet Math tracking packets sent/failed in real time
             val res = diagnosticRepo.runDiagnostic(
                 context = getApplication(),
                 mode = mode,
-                onProgress = { percent ->
-                    _diagnosticProgress.update { current -> maxOf(current, percent) }
+                onProgress = { progressFloat ->
+                    _scanProgress.value = progressFloat
+                    _diagnosticProgress.value = (progressFloat * 100).toInt().coerceIn(0, 100)
                 }
             )
-            _diagnosticResult.update { res }
+
+            // 100% Completion (For BOTH modes):
+            // When all pings are fully complete: 
+            _scanProgress.value = 1.0f
             _diagnosticProgress.value = 100
+            delay(1000) // Wait for animateFloatAsState to complete visually
+            _isScanning.value = false
             _isDiagnosticLoading.value = false
+
+            _nodesList.value = res.nodes
+            _diagnosticResult.value = res
         }
     }
 

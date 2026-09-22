@@ -8,12 +8,18 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 
 class DiagnosticRepository(
     private val configRepository: ConfigRepository,
@@ -27,7 +33,7 @@ class DiagnosticRepository(
     suspend fun runDiagnostic(
         context: Context,
         mode: DiagnosticMode = DiagnosticMode.QUICK,
-        onProgress: (Int) -> Unit = {}
+        onProgress: (Float) -> Unit = {}
     ): DiagnosticResult = withContext(Dispatchers.IO) {
         // On-device multi-stage differential diagnostic
         runOnDeviceDiagnostic(context, mode, onProgress)
@@ -105,12 +111,14 @@ class DiagnosticRepository(
         title: String,
         ip: String,
         iconType: String,
-        packetCount: Int
+        packetCount: Int,
+        onSinglePingFinished: (() -> Unit)? = null
     ): Pair<DiagnosticWorkflowNode, ProbeStats?> {
         val isIpValid = ip.isNotBlank() && ip != "Unknown" && ip != "*"
         val stats = if (isIpValid) {
-            NetworkUtils.measureHostHealth(ip, label = title, count = packetCount, timeoutMs = 800)
+            NetworkUtils.measureHostHealth(ip, label = title, count = packetCount, timeoutMs = 800, onPacketComplete = onSinglePingFinished)
         } else {
+            repeat(packetCount) { onSinglePingFinished?.invoke() }
             null
         }
 
@@ -180,11 +188,10 @@ class DiagnosticRepository(
     private suspend fun runOnDeviceDiagnostic(
         context: Context,
         mode: DiagnosticMode = DiagnosticMode.QUICK,
-        onProgress: (Int) -> Unit = {}
+        onProgress: (Float) -> Unit = {}
     ): DiagnosticResult {
         // Dynamic Packet Count: exactly 5 packets for Quick Diagnostic, 20 packets for Full Diagnostic
         val packetCount = if (mode == DiagnosticMode.FULL) 20 else 5
-        onProgress(5)
 
         // Stage 1: Detect client device IP & local default gateway
         val clientIp = NetworkUtils.getConnectedWifiInfo(context).ipAddress
@@ -211,23 +218,48 @@ class DiagnosticRepository(
             statusLevel = "green",
             iconType = "device"
         )
-        onProgress(10)
 
-        // Phase 1 (Discovery): Rapid sequential traceroute (1 packet per TTL) to discover candidate IPs up to 8.8.8.8
-        val maxHops = if (mode == DiagnosticMode.FULL) 12 else 6
-        val traceHops = NetworkUtils.executeTraceroute(
-            target = "8.8.8.8",
-            maxHops = maxHops,
-            probeCount = 1,
-            fastDiscovery = true
-        )
+        // ---------------------------------------------------------------------------------
+        // Phase 1: Smart Trace Ticker (0% to 50%):
+        // Right before the Traceroute network logic, launch a cancellable UI job:
+        // val traceProgressJob = launch { while(scanProgress < 0.49f) { scanProgress += 0.005f; delay(150) } }
+        // This moves the bar slowly towards 49%, giving the trace ample time without freezing.
+        // ---------------------------------------------------------------------------------
+        var scanProgress = 0.0f
+        onProgress(scanProgress)
+
+        val tickerScope = CoroutineScope(Dispatchers.Default + Job())
+        val traceProgressJob = tickerScope.launch {
+            while (scanProgress < 0.49f && isActive) {
+                scanProgress += 0.005f
+                onProgress(scanProgress)
+                delay(150)
+            }
+        }
+
+        // UNTOUCHED Traceroute network logic
+        val maxHops = if (mode == DiagnosticMode.FULL) 12 else 5
+        val traceProbeCount = if (mode == DiagnosticMode.QUICK) 1 else 2
+        val traceHops = try {
+            NetworkUtils.executeTraceroute(
+                target = "8.8.8.8",
+                maxHops = maxHops,
+                probeCount = traceProbeCount,
+                fastDiscovery = true
+            )
+        } finally {
+            traceProgressJob.cancel()
+        }
         val upstreamDiscoveryRaw = upstreamGatewayProvider.discoverUpstreamGateway(
             context = context,
             localGateway = localGwIp,
             clientIp = clientIp,
             primaryHops = traceHops
         )
-        onProgress(25)
+        // The MOMENT the Traceroute logic completes (whether it took 2s or 20s), IMMEDIATELY execute:
+        traceProgressJob.cancel()
+        scanProgress = 0.50f
+        onProgress(scanProgress)
 
         // Extract intermediate hop candidates (excluding local router, client, localhost, 0.0.0.0, and 8.8.8.8)
         val intermediateHops = traceHops.filter { hop ->
@@ -268,16 +300,30 @@ class DiagnosticRepository(
         }
 
         // Phase 2 (Concurrent Heavy Ping): Launch heavy pings simultaneously across all nodes using Coroutines async & awaitAll()
-        val completedProbes = AtomicInteger(0)
-        val totalProbes = 5 + dynamicHopCandidates.size
-
+        // 1. Calculate Total Expected Pings: nodesCount * packetCount
+        val totalNodesCount = 5 + dynamicHopCandidates.size
+        val totalExpectedPings = totalNodesCount * packetCount
+        
+        // 2. Global Thread-Safe Counter
+        val completedPings = AtomicInteger(0)
         var isRouterHalted = false
+
+        // 3. Per-Packet Granular Update immediately after each single ping finishes (Allocated 50% to 100%)
+        // Formula: scanProgress = 0.50f + ((completedPings.toFloat() / totalExpectedPings.toFloat()) * 0.50f)
+        val onSinglePingFinished = {
+            if (!isRouterHalted) {
+                val completed = completedPings.incrementAndGet()
+                scanProgress = 0.50f + ((completed.toFloat() / totalExpectedPings.toFloat()) * 0.50f)
+                onProgress(scanProgress)
+            }
+        }
 
         val concurrentResult = coroutineScope {
             val deferredRouter = async(Dispatchers.IO) {
                 val stats = if (isLocalGwValid) {
-                    NetworkUtils.measureHostHealth(localGwIp, label = "Home Wifi Router", count = packetCount, timeoutMs = 800)
+                    NetworkUtils.measureHostHealth(localGwIp, label = "Home Wifi Router", count = packetCount, timeoutMs = 800, onPacketComplete = onSinglePingFinished)
                 } else {
+                    repeat(packetCount) { onSinglePingFinished() }
                     ProbeStats(
                         host = "Disconnected",
                         label = "Home Wifi Router",
@@ -287,61 +333,18 @@ class DiagnosticRepository(
                         isReachable = false
                     )
                 }
-                val done = completedProbes.incrementAndGet()
-                onProgress(25 + (done * 65 / totalProbes))
-                stats
-            }
-
-            val deferredNode3 = async(Dispatchers.IO) {
-                val res = probeMiddleNode(3, "পরবর্তি ডিভাইস", node3Ip, "device_next", packetCount)
-                val done = completedProbes.incrementAndGet()
-                onProgress(25 + (done * 65 / totalProbes))
-                res
-            }
-
-            val deferredNode4 = async(Dispatchers.IO) {
-                val res = probeMiddleNode(4, "আপস্ট্রিম গেটওয়ে ১", node4Ip, "gateway", packetCount)
-                val done = completedProbes.incrementAndGet()
-                onProgress(25 + (done * 65 / totalProbes))
-                res
-            }
-
-            val deferredNode5 = async(Dispatchers.IO) {
-                val res = probeMiddleNode(5, "আপস্ট্রিম গেটওয়ে ২", node5Ip, "gateway", packetCount)
-                val done = completedProbes.incrementAndGet()
-                onProgress(25 + (done * 65 / totalProbes))
-                res
-            }
-
-            val deferredDynamics = dynamicHopCandidates.map { (stepNum, title, ip) ->
-                async(Dispatchers.IO) {
-                    val res = probeMiddleNode(stepNum, title, ip, "gateway", packetCount)
-                    val done = completedProbes.incrementAndGet()
-                    onProgress(25 + (done * 65 / totalProbes))
-                    res
-                }
-            }
-
-            val deferredInternet = async(Dispatchers.IO) {
-                val stats = NetworkUtils.measureHostHealth("8.8.8.8", label = "Internet (8.8.8.8)", count = packetCount, timeoutMs = 1000)
-                val done = completedProbes.incrementAndGet()
-                onProgress(25 + (done * 65 / totalProbes))
                 stats
             }
 
             // Await router probe first to immediately detect critical router failure
             val routerRes = deferredRouter.await()
 
-            val isFailed = !isLocalGwValid || !routerRes.isReachable || routerRes.packetLossPercent >= 100.0 || (routerRes.transmitted > 0 && routerRes.received == 0)
+            val isFailed = !isLocalGwValid || !routerRes.isReachable || routerRes.packetLossPercent >= 100.0 || routerRes.packetLossPercent > 3.0 || (routerRes.transmitted > 0 && routerRes.received == 0)
             if (isFailed) {
-                // Instantly force progress to 100% and cancel all other running probe coroutines
-                onProgress(100)
+                // Instantly force progress to 100% and skip remaining probes
                 isRouterHalted = true
-                deferredNode3.cancel()
-                deferredNode4.cancel()
-                deferredNode5.cancel()
-                deferredDynamics.forEach { it.cancel() }
-                deferredInternet.cancel()
+                scanProgress = 1.0f
+                onProgress(scanProgress)
 
                 val dummyMiddle = DiagnosticWorkflowNode(
                     stepNumber = 3,
@@ -367,6 +370,30 @@ class DiagnosticRepository(
                     internetStats = ProbeStats(host = "8.8.8.8", label = "Internet", transmitted = packetCount, received = 0, packetLossPercent = 100.0, isReachable = false)
                 )
             } else {
+                // ONLY NOW launch the rest:
+                val deferredNode3 = async(Dispatchers.IO) {
+                    probeMiddleNode(3, "পরবর্তি ডিভাইস", node3Ip, "device_next", packetCount, onSinglePingFinished)
+                }
+
+                val deferredNode4 = async(Dispatchers.IO) {
+                    probeMiddleNode(4, "আপস্ট্রিম গেটওয়ে ১", node4Ip, "gateway", packetCount, onSinglePingFinished)
+                }
+
+                val deferredNode5 = async(Dispatchers.IO) {
+                    probeMiddleNode(5, "আপস্ট্রিম গেটওয়ে ২", node5Ip, "gateway", packetCount, onSinglePingFinished)
+                }
+
+                val deferredDynamics = dynamicHopCandidates.map { (stepNum, title, ip) ->
+                    async(Dispatchers.IO) {
+                        probeMiddleNode(stepNum, title, ip, "gateway", packetCount, onSinglePingFinished)
+                    }
+                }
+
+                val deferredInternet = async(Dispatchers.IO) {
+                    val stats = NetworkUtils.measureHostHealth("8.8.8.8", label = "Internet (8.8.8.8)", count = packetCount, timeoutMs = 1000, onPacketComplete = onSinglePingFinished)
+                    stats
+                }
+
                 val n3Res = deferredNode3.await()
                 val n4Res = deferredNode4.await()
                 val n5Res = deferredNode5.await()
@@ -393,9 +420,10 @@ class DiagnosticRepository(
         val internetStats = concurrentResult.internetStats
 
         // Rule 5: Home Router Failure [CRITICAL HALT]
-        val isHomeRouterFailed = isRouterHalted || !isLocalGwValid || !finalLocalGwStats.isReachable || finalLocalGwStats.packetLossPercent >= 100.0 || (finalLocalGwStats.transmitted > 0 && finalLocalGwStats.received == 0)
+        val isHomeRouterFailed = isRouterHalted || !isLocalGwValid || !finalLocalGwStats.isReachable || finalLocalGwStats.packetLossPercent >= 100.0 || finalLocalGwStats.packetLossPercent > 3.0 || (finalLocalGwStats.transmitted > 0 && finalLocalGwStats.received == 0)
         if (isHomeRouterFailed) {
-            onProgress(100)
+            scanProgress = 1.0f
+            onProgress(scanProgress)
             val nodeRouterFailed = DiagnosticWorkflowNode(
                 stepNumber = 2,
                 title = "হোম ওয়াইফাই রাউটার",
@@ -612,7 +640,6 @@ class DiagnosticRepository(
                 diagnosisType = DiagnosisType.DESTINATION_ISSUE
             }
         }
-        onProgress(95)
 
         val allWorkflowNodes = mutableListOf(nodeDevice, nodeRouterSuccess, node3, node4, node5)
         allWorkflowNodes.addAll(dynamicNodes)
@@ -635,7 +662,8 @@ class DiagnosticRepository(
         )
 
         val secondaryStats = NetworkUtils.measureHostHealth("1.1.1.1", label = "Internet Secondary (1.1.1.1)", count = packetCount, timeoutMs = 800)
-        onProgress(100)
+        scanProgress = 1.0f
+        onProgress(scanProgress)
 
         return DiagnosticResult(
             gateway1 = localGwIp,

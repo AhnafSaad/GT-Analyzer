@@ -86,9 +86,11 @@ object NetworkUtils {
         host: String,
         label: String = "",
         count: Int = 4,
-        timeoutMs: Int = 1000
+        timeoutMs: Int = 800,
+        onPacketComplete: (() -> Unit)? = null
     ): ProbeStats = withContext(Dispatchers.IO) {
         if (host.isBlank() || host == "*" || host.startsWith("*") || host.equals("unknown", ignoreCase = true)) {
+            repeat(count) { onPacketComplete?.invoke() }
             return@withContext ProbeStats(
                 host = host,
                 label = label,
@@ -99,14 +101,44 @@ object NetworkUtils {
             )
         }
 
-        // Try multi-packet ping command: ping -c <count> -W 1 -n <host>
-        val pingStats = executeMultiPing(host, label, count, timeoutMs)
-        if (pingStats != null) {
-            return@withContext pingStats
+        val latencies = mutableListOf<Double>()
+        var received = 0
+
+        for (i in 1..count) {
+            val rtt = pingHostIcmpOrSocket(host, timeoutMs)
+            if (rtt >= 0.0) {
+                received++
+                latencies.add(rtt)
+            }
+            onPacketComplete?.invoke()
         }
 
-        // Fallback: Repeat socket / reachability probes <count> times
-        executeRepeatedSocketProbes(host, label, count, timeoutMs)
+        val loss = if (count > 0) ((count - received).toDouble() / count.toDouble()) * 100.0 else 100.0
+        val isReachable = received > 0
+        val min = latencies.minOrNull() ?: 0.0
+        val max = latencies.maxOrNull() ?: 0.0
+        val avg = if (latencies.isNotEmpty()) latencies.average() else 0.0
+        var jitter = 0.0
+        if (latencies.size > 1) {
+            var diff = 0.0
+            for (j in 0 until latencies.size - 1) {
+                diff += kotlin.math.abs(latencies[j + 1] - latencies[j])
+            }
+            jitter = diff / (latencies.size - 1)
+        }
+
+        ProbeStats(
+            host = host,
+            label = label,
+            transmitted = count,
+            received = received,
+            packetLossPercent = Math.round(loss * 10.0) / 10.0,
+            minMs = if (isReachable) Math.round(min * 10.0) / 10.0 else 0.0,
+            avgMs = if (isReachable) Math.round(avg * 10.0) / 10.0 else 0.0,
+            maxMs = if (isReachable) Math.round(max * 10.0) / 10.0 else 0.0,
+            jitterMs = Math.round(jitter * 10.0) / 10.0,
+            isReachable = isReachable
+        )
     }
 
     private fun executeMultiPing(
@@ -429,20 +461,20 @@ object NetworkUtils {
 
     /**
      * Probes a single hop by sending IP packets with a specific probe TTL.
-     * Evaluates 3 probe packets (standard traceroute 3-packet probe).
-     * If even one of the 3 probe packets returns an IP address (e.g. 10.136.91.233 at Hop 2),
+     * Evaluates probe packets (e.g. 2 packets).
+     * If even one of the probe packets returns an IP address (e.g. 10.136.91.233 at Hop 2),
      * that IP is saved and returned instead of returning Unknown.
-     * For Hop 2/3, uses an increased timeout interval of 2000 ms (up from 1000 ms) to accommodate
-     * ISP edge router ICMP deprioritization and flapping responses.
+     * For Hop 2/3, uses a timeout interval of 1200 ms (800 ms for others) to accommodate
+     * ISP edge router ICMP deprioritization while preventing excessive stalling.
      */
     fun probeTracerouteHop(
         target: String,
         probeTtl: Int,
-        timeoutMs: Int = if (probeTtl in 2..3) 2000 else 1000,
-        probeCount: Int = 3
+        timeoutMs: Int = if (probeTtl in 2..3) 1200 else 800,
+        probeCount: Int = 2
     ): HopProbeResult {
         val candidates = listOf("/system/bin/ping", "/system/xbin/ping", "ping")
-        val effectiveTimeoutMs = if (probeTtl in 2..3) 2000.coerceAtLeast(timeoutMs) else timeoutMs
+        val effectiveTimeoutMs = if (probeTtl in 2..3) 1200.coerceAtLeast(timeoutMs) else timeoutMs
         val timeoutSec = (effectiveTimeoutMs / 1000).coerceAtLeast(1)
 
         // 1. Probe packets loop: if any of the 3 probe packets returns an IP, save and return immediately
@@ -530,7 +562,8 @@ object NetworkUtils {
         target: String = "8.8.8.8",
         maxHops: Int = 12,
         probeCount: Int = 1,
-        fastDiscovery: Boolean = false
+        fastDiscovery: Boolean = false,
+        onHopDiscovered: (hopNumber: Int, ip: String) -> Unit = { _, _ -> }
     ): List<DiagnosticHop> = withContext(Dispatchers.IO) {
         val hops = mutableListOf<DiagnosticHop>()
         var consecutiveTimeouts = 0
@@ -542,8 +575,9 @@ object NetworkUtils {
             if (probe.ip == "*") {
                 consecutiveTimeouts++
                 hops.add(DiagnosticHop(hop = ttl, ip = "*", ms = -1.0))
-                // If 3 consecutive hops time out after hop 4, avoid waiting indefinitely
-                if (ttl >= 5 && consecutiveTimeouts >= 3) {
+                onHopDiscovered(ttl, "*")
+                // If consecutive hops time out after hop 3, avoid waiting indefinitely
+                if (ttl >= 4 && consecutiveTimeouts >= 2) {
                     break
                 }
             } else {
@@ -557,6 +591,7 @@ object NetworkUtils {
                     }
                 }
                 hops.add(DiagnosticHop(hop = ttl, ip = probe.ip, ms = latency))
+                onHopDiscovered(ttl, probe.ip)
 
                 if (probe.isTargetReached) {
                     break
