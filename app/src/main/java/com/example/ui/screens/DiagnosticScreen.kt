@@ -118,7 +118,7 @@ fun DiagnosticScreen(
 
     LaunchedEffect(wifiNotConnected) {
         if (wifiNotConnected) {
-            Toast.makeText(context, "ওয়াইফাই কানেক্ট নেই!", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.toast_wifi_not_connected), Toast.LENGTH_SHORT).show()
             onResetWifiNotConnected()
         }
     }
@@ -232,6 +232,7 @@ fun DiagnosticScreen(
                         stepNumber = node.stepNumber,
                         title = node.title,
                         icon = icon,
+                        iconType = node.iconType,
                         ip = node.ip,
                         latencyText = node.latencyText,
                         latencyMs = node.latencyMs,
@@ -294,16 +295,26 @@ fun TroubleshootingNoteCard(
     // Dynamic Middle Box linked to First Point of Failure logic
     val defaultMiddleNode = middleNodes.firstOrNull { it.stepNumber == 3 } ?: middleNodes.firstOrNull()
     val middleBoxTitle = if (firstFailingMiddleNode != null) {
-        firstFailingMiddleNode.title
+        when {
+            firstFailingMiddleNode.iconType == "device_next" || firstFailingMiddleNode.title.contains("পরবর্তি") || firstFailingMiddleNode.title.contains("Next Device") -> stringResource(R.string.node_next_device)
+            firstFailingMiddleNode.iconType == "gateway" || firstFailingMiddleNode.title.contains("আপস্ট্রিম") || firstFailingMiddleNode.title.contains("Upstream") -> stringResource(R.string.node_upstream_gateway, (firstFailingMiddleNode.stepNumber - 3).coerceAtLeast(1).toString())
+            else -> firstFailingMiddleNode.title
+        }
+    } else if (defaultMiddleNode != null) {
+        when {
+            defaultMiddleNode.iconType == "device_next" || defaultMiddleNode.title.contains("পরবর্তি") || defaultMiddleNode.title.contains("Next Device") -> stringResource(R.string.node_next_device)
+            defaultMiddleNode.iconType == "gateway" || defaultMiddleNode.title.contains("আপস্ট্রিম") || defaultMiddleNode.title.contains("Upstream") -> stringResource(R.string.node_upstream_gateway, (defaultMiddleNode.stepNumber - 3).coerceAtLeast(1).toString())
+            else -> defaultMiddleNode.title
+        }
     } else {
-        defaultMiddleNode?.title ?: Translations.tr("upstreamGateway", language)
+        stringResource(R.string.node_next_device)
     }
     val middleBoxLossPercent = if (firstFailingMiddleNode != null) {
         firstFailingMiddleNode.packetLossPercent
     } else {
         defaultMiddleNode?.packetLossPercent ?: (result.upstreamGwStats?.packetLossPercent ?: 0.0)
     }
-    val middleBoxValue = "${"%.1f".format(middleBoxLossPercent)}%"
+    val middleBoxValue = "${"%.1f".format(Locale.US, middleBoxLossPercent)}%"
     val isMiddleBoxProblem = firstFailingMiddleNode != null
 
     // 3. Step 3 (Internet): Internet targets (Primary 8.8.8.8 and Secondary 1.1.1.1)
@@ -322,9 +333,9 @@ fun TroubleshootingNoteCard(
     }
     val isInternetProblematic = !isInternetReachable || internetLoss >= 3.0
 
-    // Strict hierarchical selection inside UI rendering
-    val dynamicMessageText: String?
-    val stringResId: Int
+    // Strict hierarchical selection inside UI rendering using Android resources directly
+    val titleText = stringResource(R.string.troubleshooting_title)
+    val messageText: String
     val isSuccess: Boolean
     val bannerIcon: ImageVector
     val bannerStatusTag: String
@@ -333,76 +344,45 @@ fun TroubleshootingNoteCard(
 
     if (isRouterProblematic) {
         // Step 1: Router Packet Loss >= 3% OR ping failed completely
-        stringResId = R.string.troubleshooting_router_issue
-        dynamicMessageText = null
+        messageText = stringResource(R.string.troubleshooting_router_issue)
         isSuccess = false
         bannerIcon = Icons.Default.Router
-        bannerStatusTag = if (language == AppLanguage.BN) "রাউটার সমস্যা" else "Router Issue"
+        bannerStatusTag = stringResource(R.string.troubleshooting_tag_router_issue)
         bannerStatusLevel = "red"
-        stepLabel = if (language == AppLanguage.BN) "ধাপ ১: ডিভাইস ➔ হোম রাউটার" else "Step 1: Device ➔ Home Router"
+        stepLabel = stringResource(R.string.troubleshooting_step_router)
     } else if (firstFailingMiddleNode != null) {
         // First Point of Failure: Middle node has partial packet loss (>3.0% and <100.0%)
-        stringResId = 0
-        dynamicMessageText = if (firstFailingMiddleNode.stepNumber == 3 || firstFailingMiddleNode.title.contains("পরবর্তি")) {
-            if (language == AppLanguage.BN) {
-                "আপনার হোম ওয়াইফাই রাউটারের পরের ডিভাইসে সমস্যা।"
-            } else {
-                "Problem with the device next to your home router."
-            }
-        } else {
-            if (language == AppLanguage.BN) {
-                "${firstFailingMiddleNode.title} এ সমস্যা।"
-            } else {
-                "Problem at ${firstFailingMiddleNode.title}."
-            }
-        }
         isSuccess = false
         bannerIcon = Icons.Default.Warning
-        bannerStatusTag = if (language == AppLanguage.BN) "সমস্যা" else "Issue"
+        bannerStatusTag = stringResource(R.string.troubleshooting_tag_issue)
         bannerStatusLevel = "red"
-        stepLabel = if (language == AppLanguage.BN) "ধাপ ${firstFailingMiddleNode.stepNumber}: ${firstFailingMiddleNode.title}" else "Step ${firstFailingMiddleNode.stepNumber}: ${firstFailingMiddleNode.title}"
+        val failingTitle = when {
+            firstFailingMiddleNode.iconType == "device_next" || firstFailingMiddleNode.title.contains("পরবর্তি") || firstFailingMiddleNode.title.contains("Next Device") -> stringResource(R.string.node_next_device)
+            firstFailingMiddleNode.iconType == "gateway" || firstFailingMiddleNode.title.contains("আপস্ট্রিম") || firstFailingMiddleNode.title.contains("Upstream") -> stringResource(R.string.node_upstream_gateway, (firstFailingMiddleNode.stepNumber - 3).coerceAtLeast(1).toString())
+            else -> firstFailingMiddleNode.title
+        }
+        stepLabel = stringResource(R.string.troubleshooting_step_middle, firstFailingMiddleNode.stepNumber, failingTitle)
+        messageText = if (firstFailingMiddleNode.stepNumber == 3 || firstFailingMiddleNode.title.contains("পরবর্তি") || firstFailingMiddleNode.title.contains("Next Device") || firstFailingMiddleNode.iconType == "device_next") {
+            stringResource(R.string.troubleshooting_upstream_issue)
+        } else {
+            stringResource(R.string.troubleshooting_issue_at_node, failingTitle)
+        }
     } else if (isInternetProblematic) {
         // Final Node: Internet Packet Loss >= 3% OR ping failed completely
-        stringResId = R.string.troubleshooting_internet_issue
-        dynamicMessageText = null
+        messageText = stringResource(R.string.troubleshooting_internet_issue)
         isSuccess = false
         bannerIcon = Icons.Default.Cloud
-        bannerStatusTag = if (language == AppLanguage.BN) "আইএসপি সমস্যা" else "ISP Issue"
+        bannerStatusTag = stringResource(R.string.troubleshooting_tag_isp_issue)
         bannerStatusLevel = "red"
-        stepLabel = if (language == AppLanguage.BN) "ধাপ ৩: ইন্টারনেট / আইএসপি" else "Step 3: Internet / ISP"
+        stepLabel = stringResource(R.string.troubleshooting_step_internet)
     } else {
         // Success: Home Router passed and Final Internet Node passed (middle ICMP blocks do NOT fail overall network)
-        stringResId = R.string.troubleshooting_success
-        dynamicMessageText = null
+        messageText = stringResource(R.string.troubleshooting_success)
         isSuccess = true
         bannerIcon = Icons.Default.CheckCircle
-        bannerStatusTag = if (language == AppLanguage.BN) "স্বাভাবিক" else "Normal"
+        bannerStatusTag = stringResource(R.string.troubleshooting_tag_normal)
         bannerStatusLevel = "green"
-        stepLabel = if (language == AppLanguage.BN) "সংযোগ সম্পূর্ণ স্বাভাবিক" else "All Targets Normal"
-    }
-
-    // Resolve localized strings dynamically from Android String Resources or dynamic first point of failure text
-    val context = LocalContext.current
-    val messageText = dynamicMessageText ?: remember(stringResId, language) {
-        try {
-            val config = Configuration(context.resources.configuration)
-            config.setLocale(Locale(language.code))
-            val localizedContext = context.createConfigurationContext(config)
-            localizedContext.resources.getString(stringResId)
-        } catch (e: Exception) {
-            context.getString(stringResId)
-        }
-    }
-
-    val titleText = remember(language) {
-        try {
-            val config = Configuration(context.resources.configuration)
-            config.setLocale(Locale(language.code))
-            val localizedContext = context.createConfigurationContext(config)
-            localizedContext.resources.getString(R.string.troubleshooting_title)
-        } catch (e: Exception) {
-            context.getString(R.string.troubleshooting_title)
-        }
+        stepLabel = stringResource(R.string.troubleshooting_step_success)
     }
 
     val accentColor = if (isSuccess) AppColors.green else AppColors.red
@@ -515,8 +495,8 @@ fun TroubleshootingNoteCard(
             ) {
                 TroubleshootingMetricPill(
                     modifier = Modifier.weight(1f),
-                    label = Translations.tr("homeRouter", language),
-                    value = if (isRouterReachable) "${"%.1f".format(routerLoss)}%" else "100%",
+                    label = stringResource(R.string.node_home_router),
+                    value = if (isRouterReachable) "${"%.1f".format(Locale.US, routerLoss)}%" else "100%",
                     isProblem = isRouterProblematic
                 )
 
@@ -529,8 +509,8 @@ fun TroubleshootingNoteCard(
 
                 TroubleshootingMetricPill(
                     modifier = Modifier.weight(1f),
-                    label = Translations.tr("internet", language),
-                    value = if (isInternetReachable) "${"%.1f".format(internetLoss)}%" else "100%",
+                    label = stringResource(R.string.node_internet),
+                    value = if (isInternetReachable) "${"%.1f".format(Locale.US, internetLoss)}%" else "100%",
                     isProblem = isInternetProblematic
                 )
             }
@@ -662,12 +642,12 @@ fun DownloadReportCard(
     val activeNodes = if (nodesList.isNotEmpty()) nodesList else result.nodes
     val pingCount = result.mode.packetCount
     val finalStatus = when (result.diagnosisType) {
-        DiagnosisType.HEALTHY -> if (language == AppLanguage.BN) "Stable (সবকিছু স্বাভাবিক)" else "Stable (Everything Normal)"
-        DiagnosisType.LOCAL_LAN_ISSUE -> if (language == AppLanguage.BN) "Router Issue (হোম রাউটার সমস্যা)" else "Router Issue (Local LAN Problem)"
-        DiagnosisType.ROUTER_TO_ISP_ISSUE -> if (language == AppLanguage.BN) "ISP Gateway Issue (আইএসপি গেটওয়ে সমস্যা)" else "ISP Gateway Issue"
-        DiagnosisType.ISP_BACKBONE_ISSUE -> if (language == AppLanguage.BN) "ISP Backbone Issue (ব্যাকবোন সমস্যা)" else "ISP Backbone Issue"
-        DiagnosisType.DESTINATION_ISSUE -> if (language == AppLanguage.BN) "Internet Target Issue (ইন্টারনেট লক্ষ্য সমস্যা)" else "Internet Destination Issue"
-        DiagnosisType.DISCONNECTED -> if (language == AppLanguage.BN) "Disconnected (ইন্টারনেট বিচ্ছিন্ন)" else "Disconnected"
+        DiagnosisType.HEALTHY -> stringResource(R.string.report_status_healthy)
+        DiagnosisType.LOCAL_LAN_ISSUE -> stringResource(R.string.report_status_router_issue)
+        DiagnosisType.ROUTER_TO_ISP_ISSUE -> stringResource(R.string.report_status_isp_gw_issue)
+        DiagnosisType.ISP_BACKBONE_ISSUE -> stringResource(R.string.report_status_isp_backbone_issue)
+        DiagnosisType.DESTINATION_ISSUE -> stringResource(R.string.report_status_destination_issue)
+        DiagnosisType.DISCONNECTED -> stringResource(R.string.report_status_disconnected)
     }
 
     val createDocumentLauncher = rememberLauncherForActivityResult(
@@ -681,25 +661,17 @@ fun DownloadReportCard(
                         bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
                     } ?: false
                     withContext(Dispatchers.Main) {
-                        if (success) {
-                            Toast.makeText(
-                                context,
-                                if (language == AppLanguage.BN) "রিপোর্ট সফলভাবে সংরক্ষণ করা হয়েছে" else "Report saved successfully",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        } else {
-                            Toast.makeText(
-                                context,
-                                if (language == AppLanguage.BN) "রিপোর্ট সংরক্ষণে ত্রুটি হয়েছে" else "Failed to save report",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
+                        Toast.makeText(
+                            context,
+                            context.getString(if (success) R.string.report_saved_success else R.string.report_save_failed),
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                 } catch (e: Exception) {
                     withContext(Dispatchers.Main) {
                         Toast.makeText(
                             context,
-                            if (language == AppLanguage.BN) "রিপোর্ট সংরক্ষণে ত্রুটি হয়েছে" else "Failed to save report",
+                            context.getString(R.string.report_save_failed),
                             Toast.LENGTH_SHORT
                         ).show()
                     }
@@ -713,7 +685,7 @@ fun DownloadReportCard(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // a) "সেভ করুন" (Save)
+        // a) "Save" Button
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -739,13 +711,13 @@ fun DownloadReportCard(
             ) {
                 Icon(
                     imageVector = Icons.Default.Download,
-                    contentDescription = if (language == AppLanguage.BN) "সেভ করুন" else "Save",
+                    contentDescription = stringResource(R.string.report_btn_save),
                     tint = Color.White,
                     modifier = Modifier.size(17.dp)
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = if (language == AppLanguage.BN) "সেভ করুন" else "Save",
+                    text = stringResource(R.string.report_btn_save),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
@@ -754,7 +726,7 @@ fun DownloadReportCard(
             }
         }
 
-        // b) "ওপেন করুন" (Open)
+        // b) "Open" Button
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -778,7 +750,7 @@ fun DownloadReportCard(
                                 } catch (e: Exception) {
                                     Toast.makeText(
                                         context,
-                                        if (language == AppLanguage.BN) "ছবি ওপেন করার মতো কোনো অ্যাপ পাওয়া যায়নি" else "No app found to open image",
+                                        context.getString(R.string.report_no_app_open),
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 }
@@ -787,7 +759,7 @@ fun DownloadReportCard(
                             withContext(Dispatchers.Main) {
                                 Toast.makeText(
                                     context,
-                                    if (language == AppLanguage.BN) "রিপোর্ট তৈরিতে সমস্যা হয়েছে" else "Error generating report",
+                                    context.getString(R.string.report_generate_error),
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }
@@ -803,13 +775,13 @@ fun DownloadReportCard(
             ) {
                 Icon(
                     imageVector = Icons.Default.FileOpen,
-                    contentDescription = if (language == AppLanguage.BN) "ওপেন করুন" else "Open",
+                    contentDescription = stringResource(R.string.report_btn_open),
                     tint = AppColors.primary,
                     modifier = Modifier.size(17.dp)
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = if (language == AppLanguage.BN) "ওপেন করুন" else "Open",
+                    text = stringResource(R.string.report_btn_open),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = AppColors.primary,
@@ -818,7 +790,7 @@ fun DownloadReportCard(
             }
         }
 
-        // c) "শেয়ার করুন" (Share)
+        // c) "Share" Button
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -841,14 +813,14 @@ fun DownloadReportCard(
                                 }
                                 val chooser = Intent.createChooser(
                                     shareIntent,
-                                    if (language == AppLanguage.BN) "শেয়ার করুন" else "Share Report"
+                                    context.getString(R.string.report_share_title)
                                 )
                                 try {
                                     context.startActivity(chooser)
                                 } catch (e: Exception) {
                                     Toast.makeText(
                                         context,
-                                        if (language == AppLanguage.BN) "শেয়ার করার মতো অ্যাপ পাওয়া যায়নি" else "No app found to share",
+                                        context.getString(R.string.report_no_app_share),
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 }
@@ -857,7 +829,7 @@ fun DownloadReportCard(
                             withContext(Dispatchers.Main) {
                                 Toast.makeText(
                                     context,
-                                    if (language == AppLanguage.BN) "রিপোর্ট তৈরিতে সমস্যা হয়েছে" else "Error generating report",
+                                    context.getString(R.string.report_generate_error),
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }
@@ -873,13 +845,13 @@ fun DownloadReportCard(
             ) {
                 Icon(
                     imageVector = Icons.Default.Share,
-                    contentDescription = if (language == AppLanguage.BN) "শেয়ার করুন" else "Share",
+                    contentDescription = stringResource(R.string.report_btn_share),
                     tint = Color(0xFF059669),
                     modifier = Modifier.size(17.dp)
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = if (language == AppLanguage.BN) "শেয়ার করুন" else "Share",
+                    text = stringResource(R.string.report_btn_share),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF059669),
@@ -989,10 +961,12 @@ fun generateCompactReportBitmap(
 
     var currentY = topPadding
 
-    // 1. Header: "YT Analyzer - Diagnostic Report" & Date
-    canvas.drawText("YT Analyzer - Diagnostic Report", leftMargin, currentY + 32f, titlePaint)
-    val dateTimeStr = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())
-    canvas.drawText("Date: $dateTimeStr", leftMargin, currentY + 66f, datePaint)
+    // 1. Header: Report Title & Date
+    canvas.drawText(context.getString(R.string.report_title), leftMargin, currentY + 32f, titlePaint)
+    val appLocales = androidx.appcompat.app.AppCompatDelegate.getApplicationLocales()
+    val reportLocale = if (!appLocales.isEmpty) appLocales.get(0) ?: Locale.US else Locale.US
+    val dateTimeStr = SimpleDateFormat("dd MMM yyyy, hh:mm a", reportLocale).format(Date())
+    canvas.drawText(context.getString(R.string.report_date, dateTimeStr), leftMargin, currentY + 66f, datePaint)
     currentY += 86f
 
     canvas.drawLine(leftMargin, currentY, rightMargin, currentY, dividerPaint)
@@ -1000,17 +974,31 @@ fun generateCompactReportBitmap(
 
     // 2. Body: Clean 2-line summary per node
     for (node in nodesList) {
-        val nodeTitle = "${node.stepNumber}. ${node.title} (${node.ip})"
+        val localizedTitle = when {
+            node.iconType == "device" || node.title == "আপনার ডিভাইস" || node.title == "Your Device" -> context.getString(R.string.node_device)
+            node.iconType == "router" || node.title == "হোম ওয়াইফাই রাউটার" || node.title == "Home Wifi Router" -> context.getString(R.string.node_home_router)
+            node.iconType == "device_next" || node.title == "পরবর্তি ডিভাইস" || node.title == "Next Device" -> context.getString(R.string.node_next_device)
+            node.iconType == "gateway" || node.title.contains("আপস্ট্রিম") || node.title.contains("Upstream") -> context.getString(R.string.node_upstream_gateway, (node.stepNumber - 3).coerceAtLeast(1).toString())
+            node.iconType == "internet" || node.title == "ইন্টারনেট" || node.title == "Internet" -> context.getString(R.string.node_internet)
+            else -> node.title
+        }
+        val nodeTitle = "${node.stepNumber}. $localizedTitle (${node.ip})"
         canvas.drawText(nodeTitle, leftMargin, currentY, nodeTitlePaint)
         currentY += 28f
 
         val hasIssue = node.packetLossPercent > 3.0 || !node.isReachable || node.statusLevel == "red"
-        val statusText = if (hasIssue) "সমস্যা" else "ভালো"
+        val statusText = if (node.isIcmpBlocked) {
+            context.getString(R.string.status_icmp_blocked)
+        } else if (hasIssue) {
+            context.getString(R.string.status_problem)
+        } else {
+            context.getString(R.string.status_good)
+        }
         val pings = if (node.transmitted > 0) node.transmitted else pingCount
-        val avgPing = node.latencyMs?.let { "${"%.1f".format(it)}ms" } ?: node.latencyText
-        val loss = "${"%.1f".format(node.packetLossPercent)}%"
+        val avgPing = node.latencyMs?.let { "${"%.1f".format(Locale.US, it)}ms" } ?: node.latencyText
+        val loss = "${"%.1f".format(Locale.US, node.packetLossPercent)}%"
 
-        val summaryMetrics = "Status: $statusText | Pings: $pings | Loss: $loss | Avg Ping: $avgPing"
+        val summaryMetrics = context.getString(R.string.report_summary_metrics, statusText, pings, loss, avgPing)
         canvas.drawText(summaryMetrics, leftMargin, currentY, nodeMetricsPaint)
         currentY += 50f
     }
@@ -1019,9 +1007,9 @@ fun generateCompactReportBitmap(
     canvas.drawLine(leftMargin, currentY, rightMargin, currentY, dividerPaint)
     currentY += 34f
 
-    canvas.drawText("Verdict: $finalStatus", leftMargin, currentY, verdictPaint)
+    canvas.drawText(context.getString(R.string.report_verdict, finalStatus), leftMargin, currentY, verdictPaint)
     currentY += 28f
-    canvas.drawText("Generated by YT Analyzer Mobile", leftMargin, currentY, brandSubtextPaint)
+    canvas.drawText(context.getString(R.string.report_brand_footer), leftMargin, currentY, brandSubtextPaint)
 
     return bitmap
 }
@@ -1121,10 +1109,7 @@ private fun InfographicHeaderCard(
                         color = AppColors.ink
                     )
                     Text(
-                        text = if (language == AppLanguage.BN)
-                            "ডায়নামিক নেটওয়ার্ক পাথ বিশ্লেষণ ও ডায়াগনস্টিক"
-                        else
-                            "Dynamic Network Path Analysis & Diagnostics",
+                        text = stringResource(R.string.dynamic_path_analysis),
                         fontSize = 12.sp,
                         color = AppColors.inkMuted
                     )
@@ -1155,7 +1140,7 @@ private fun InfographicHeaderCard(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "ডায়াগনস্টিক চলছে... $animatedProgressInt%",
+                            text = stringResource(R.string.diagnostic_running_progress, animatedProgressInt),
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = AppColors.primary
@@ -1328,8 +1313,8 @@ private fun RouteHealthInfographicCard(
 
                 val ispOverhead = max(0.1, gateway2Latency - gateway1Latency)
                 MetricChipRow(
-                    label = if (language == AppLanguage.BN) "আইএসপি ট্রানজিট" else "ISP Overhead",
-                    value = "+${"%.1f".format(ispOverhead)} ms",
+                    label = stringResource(R.string.isp_overhead),
+                    value = "+${"%.1f".format(Locale.US, ispOverhead)} ms",
                     accentColor = AppColors.primary
                 )
             }
@@ -1390,10 +1375,7 @@ private fun LatencyDistributionInfographicCard(
             color = AppColors.ink
         )
         Text(
-            text = if (language == AppLanguage.BN)
-                "নেটওয়ার্ক সেগমেন্টভিত্তিক লেটেন্সি বিভাজন"
-            else
-                "Latency split by network traversal segment",
+            text = stringResource(R.string.latency_split_desc),
             fontSize = 11.sp,
             color = AppColors.inkMuted
         )
@@ -2280,6 +2262,7 @@ private fun WorkflowHopCard(
     stepNumber: Int,
     title: String,
     icon: ImageVector,
+    iconType: String = "",
     ip: String,
     latencyText: String,
     packetLossText: String,
@@ -2339,8 +2322,16 @@ private fun WorkflowHopCard(
                             fontWeight = FontWeight.Bold,
                             color = AppColors.inkMuted
                         )
+                        val displayTitle = when {
+                            iconType == "device" || title == "আপনার ডিভাইস" || title == "Your Device" -> stringResource(R.string.node_device)
+                            iconType == "router" || title == "হোম ওয়াইফাই রাউটার" || title == "Home Wifi Router" -> stringResource(R.string.node_home_router)
+                            iconType == "device_next" || title == "পরবর্তি ডিভাইস" || title == "Next Device" -> stringResource(R.string.node_next_device)
+                            iconType == "gateway" || title.contains("আপস্ট্রিম") || title.contains("Upstream") -> stringResource(R.string.node_upstream_gateway, (stepNumber - 3).coerceAtLeast(1).toString())
+                            iconType == "internet" || title == "ইন্টারনেট" || title == "Internet" -> stringResource(R.string.node_internet)
+                            else -> title
+                        }
                         Text(
-                            text = title,
+                            text = displayTitle,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = AppColors.ink
@@ -2348,7 +2339,14 @@ private fun WorkflowHopCard(
                     }
                 }
 
-                StatusTag(text = statusText, level = statusLevel)
+                val displayStatusText = when (statusLevel) {
+                    "green" -> stringResource(R.string.status_normal)
+                    "red" -> stringResource(R.string.status_problem)
+                    "amber" -> stringResource(R.string.status_icmp_blocked)
+                    "gray" -> stringResource(R.string.status_pending)
+                    else -> statusText
+                }
+                StatusTag(text = displayStatusText, level = statusLevel)
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -2362,13 +2360,18 @@ private fun WorkflowHopCard(
                 // IP Address
                 Column(modifier = Modifier.weight(1.3f)) {
                     Text(
-                        text = "IP Address",
+                        text = stringResource(R.string.label_ip_address),
                         fontSize = 10.sp,
                         color = AppColors.inkMuted,
                         fontWeight = FontWeight.Medium
                     )
+                    val displayIp = if (ip == "অপেক্ষমান..." || ip.contains("Pending", ignoreCase = true) || ip == "অপেক্ষমান") {
+                        stringResource(R.string.status_pending)
+                    } else {
+                        ip
+                    }
                     Text(
-                        text = ip,
+                        text = displayIp,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = AppColors.ink
@@ -2378,13 +2381,18 @@ private fun WorkflowHopCard(
                 // Ping Latency
                 Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "Ping Latency",
+                        text = stringResource(R.string.label_ping_latency),
                         fontSize = 10.sp,
                         color = AppColors.inkMuted,
                         fontWeight = FontWeight.Medium
                     )
+                    val displayLatency = if (latencyText.contains("অপেক্ষমান") || latencyText.contains("Pending", ignoreCase = true)) {
+                        stringResource(R.string.status_pending)
+                    } else {
+                        latencyText
+                    }
                     Text(
-                        text = latencyText,
+                        text = displayLatency,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = resolvePingLatencyColor(latencyText, latencyMs)
@@ -2394,7 +2402,7 @@ private fun WorkflowHopCard(
                 // Packet Loss
                 Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
                     Text(
-                        text = "Packet Loss",
+                        text = stringResource(R.string.label_packet_loss),
                         fontSize = 10.sp,
                         color = AppColors.inkMuted,
                         fontWeight = FontWeight.Medium
@@ -2488,10 +2496,7 @@ private fun TtlPacketJourneyInfographic(
                     stepNumber = "1",
                     ttlValue = "TTL = 1",
                     targetTitle = Translations.tr("homeRouter", language),
-                    description = if (language == AppLanguage.BN)
-                        "ডিভাইস প্যাকেট পাঠায় TTL=1 সহ। হোম রাউটার প্যাকেট পেয়ে TTL বিয়োগ করে 0 করে এবং 'ICMP Time Exceeded' বার্তা পাঠিয়ে নিজের আইপি প্রকাশ করে।"
-                    else
-                        "Device emits packet with TTL=1. Home Router decrements TTL to 0, drops packet, and replies with ICMP Time Exceeded, revealing Gateway 1.",
+                    description = stringResource(R.string.ttl_step1_desc),
                     badgeColor = AppColors.green
                 )
 
@@ -2500,10 +2505,7 @@ private fun TtlPacketJourneyInfographic(
                     stepNumber = "2",
                     ttlValue = "TTL = 2",
                     targetTitle = Translations.tr("ispRouter", language),
-                    description = if (language == AppLanguage.BN)
-                        "ডিভাইস প্যাকেট পাঠায় TTL=2 সহ। হোম রাউটার 1 বিয়োগ করে ফরোয়ার্ড করে। ট্রানজিট পাথ রাউটার উত্তর দিলে এটি প্রথম এক্সটার্নাল হপ প্রকাশ করে, তবে এটি রাউটারের WAN গেটওয়ের প্রমাণ নয় (ট্রেসরুট কেবল পাথ অ্যানালাইসিস)।"
-                    else
-                        "Device emits packet with TTL=2. Home router forwards packet. An responding upstream router reveals the first external hop on the path, used strictly for path analysis rather than assuming it is the WAN gateway.",
+                    description = stringResource(R.string.ttl_step2_desc),
                     badgeColor = AppColors.blue
                 )
 
@@ -2512,10 +2514,7 @@ private fun TtlPacketJourneyInfographic(
                     stepNumber = "3",
                     ttlValue = "TTL = 64",
                     targetTitle = Translations.tr("internet", language),
-                    description = if (language == AppLanguage.BN)
-                        "স্বাভাবিক ইন্টারনেট ব্রাউজিং ও গেমিং ডেটা TTL=64 নিয়ে চলে, ফলে সকল হপ অতিক্রম করে সার্ভারে পৌঁছায়।"
-                    else
-                        "Production traffic travels with TTL=64, traversing all intermediate hops safely to web servers.",
+                    description = stringResource(R.string.ttl_step3_desc),
                     badgeColor = AppColors.primary
                 )
             }
@@ -2649,10 +2648,7 @@ private fun InitialInfographicPreviewCard(
                         color = AppColors.ink
                     )
                     Text(
-                        text = if (language == AppLanguage.BN)
-                            "ডায়নামিক নেটওয়ার্ক পাথ বিশ্লেষণ ও ডায়াগনস্টিক"
-                        else
-                            "Dynamic Network Path Analysis & Diagnostics",
+                        text = stringResource(R.string.dynamic_path_analysis),
                         fontSize = 12.sp,
                         color = AppColors.inkMuted
                     )
@@ -2662,10 +2658,7 @@ private fun InitialInfographicPreviewCard(
             Spacer(modifier = Modifier.height(14.dp))
 
             Text(
-                text = if (language == AppLanguage.BN)
-                    "ডিভাইস ➔ হোম ওয়াইফাই রাউটার ➔ আপস্ট্রিম গেটওয়ে ১ ➔ আপস্ট্রিম গেটওয়ে ২ ➔ ইন্টারনেট এর লাইভ পাথ মানচিত্র দেখতে ডায়াগনস্টিক চালান"
-                else
-                    "Run diagnostic to generate an infographic map of Device ➔ Home Wifi Router ➔ Upstream Gateway 1 ➔ Upstream Gateway 2 ➔ Internet",
+                text = stringResource(R.string.run_diagnostic_infographic_hint),
                 fontSize = 12.sp,
                 color = AppColors.inkMuted,
                 textAlign = TextAlign.Center,
@@ -2685,15 +2678,15 @@ private fun InitialInfographicPreviewCard(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                PreviewNodeIcon(Icons.Default.Smartphone, "Device", Color(0xFF0284C7))
+                PreviewNodeIcon(Icons.Default.Smartphone, stringResource(R.string.preview_device), Color(0xFF0284C7))
                 Text("➔", color = AppColors.inkMuted, fontSize = 12.sp)
-                PreviewNodeIcon(Icons.Default.Router, "Router", Color(0xFF0D9488))
+                PreviewNodeIcon(Icons.Default.Router, stringResource(R.string.preview_router), Color(0xFF0D9488))
                 Text("➔", color = AppColors.inkMuted, fontSize = 12.sp)
-                PreviewNodeIcon(Icons.Default.Public, "GW 1", Color(0xFF6366F1))
+                PreviewNodeIcon(Icons.Default.Public, stringResource(R.string.preview_gw1), Color(0xFF6366F1))
                 Text("➔", color = AppColors.inkMuted, fontSize = 12.sp)
-                PreviewNodeIcon(Icons.Default.Hub, "GW 2", Color(0xFF8B5CF6))
+                PreviewNodeIcon(Icons.Default.Hub, stringResource(R.string.preview_gw2), Color(0xFF8B5CF6))
                 Text("➔", color = AppColors.inkMuted, fontSize = 12.sp)
-                PreviewNodeIcon(Icons.Default.Cloud, "Internet", Color(0xFF10B981))
+                PreviewNodeIcon(Icons.Default.Cloud, stringResource(R.string.preview_internet), Color(0xFF10B981))
             }
 
             Spacer(modifier = Modifier.height(16.dp))

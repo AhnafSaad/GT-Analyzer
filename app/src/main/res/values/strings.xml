@@ -1,8 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">YT Analyzer</string>
+
+    <!-- Troubleshooting Note -->
     <string name="troubleshooting_title">Troubleshooting Note</string>
     <string name="troubleshooting_router_issue">Problem connecting from your device to the home router. Fix this and then run diagnostic again.</string>
-    <string name="troubleshooting_upstream_issue">Problem connecting from your router to the next device.</string>
+    <string name="troubleshooting_upstream_issue">Problem with the device next to your home router.</string>
+    <string name="troubleshooting_issue_at_node">Problem at %1$s.</string>
     <string name="troubleshooting_internet_issue">Internet connection issue, please contact your ISP.</string>
     <string name="troubleshooting_success">Your network connection is completely normal.</string>
+    <string name="troubleshooting_tag_router_issue">Router Issue</string>
+    <string name="troubleshooting_tag_issue">Issue</string>
+    <string name="troubleshooting_tag_isp_issue">ISP Issue</string>
+    <string name="troubleshooting_tag_normal">Normal</string>
+    <string name="troubleshooting_step_router">Step 1: Device ➔ Home Router</string>
+    <string name="troubleshooting_step_middle">Step %1$d: %2$s</string>
+    <string name="troubleshooting_step_internet">Step 3: Internet / ISP</string>
+    <string name="troubleshooting_step_success">All Targets Normal</string>
+
+    <!-- Node Titles & Statuses -->
+    <string name="node_device">Your Device</string>
+    <string name="node_home_router">Home Wifi Router</string>
+    <string name="node_next_device">Next Device</string>
+    <string name="node_upstream_gateway">Upstream Gateway %1$s</string>
+    <string name="node_internet">Internet</string>
+    <string name="status_good">Good</string>
+    <string name="status_normal">Normal</string>
+    <string name="status_problem">Problem</string>
+    <string name="status_icmp_blocked">ICMP Blocked</string>
+    <string name="status_unknown">Unknown</string>
+    <string name="status_pending">Pending...</string>
+
+    <!-- Hop Card Labels -->
+    <string name="label_ip_address">IP Address</string>
+    <string name="label_ping_latency">Ping Latency</string>
+    <string name="label_packet_loss">Packet Loss</string>
+
+    <!-- Infographic & Diagnostic Details -->
+    <string name="dynamic_path_analysis">Dynamic Network Path Analysis &amp; Diagnostics</string>
+    <string name="run_diagnostic_infographic_hint">Run diagnostic to generate an infographic map of Device ➔ Home Wifi Router ➔ Upstream Gateway 1 ➔ Upstream Gateway 2 ➔ Internet</string>
+    <string name="preview_device">Device</string>
+    <string name="preview_router">Router</string>
+    <string name="preview_gw1">GW 1</string>
+    <string name="preview_gw2">GW 2</string>
+    <string name="preview_internet">Internet</string>
+    <string name="toast_wifi_not_connected">WiFi is not connected!</string>
+
+    <!-- Metrics & TTL -->
+    <string name="isp_overhead">ISP Overhead</string>
+    <string name="latency_split_desc">Latency split by network traversal segment</string>
+    <string name="ttl_step1_desc">Device emits packet with TTL=1. Home Router decrements TTL to 0, drops packet, and replies with ICMP Time Exceeded, revealing Gateway 1.</string>
+    <string name="ttl_step2_desc">Device emits packet with TTL=2. Home router forwards packet. An responding upstream router reveals the first external hop on the path, used strictly for path analysis rather than assuming it is the WAN gateway.</string>
+    <string name="ttl_step3_desc">Production traffic travels with TTL=64, traversing all intermediate hops safely to web servers.</string>
+
+    <!-- Report Generation -->
+    <string name="report_status_healthy">Stable (Everything Normal)</string>
+    <string name="report_status_router_issue">Router Issue (Local LAN Problem)</string>
+    <string name="report_status_isp_gw_issue">ISP Gateway Issue</string>
+    <string name="report_status_isp_backbone_issue">ISP Backbone Issue</string>
+    <string name="report_status_destination_issue">Internet Destination Issue</string>
+    <string name="report_status_disconnected">Disconnected</string>
+    <string name="report_btn_save">Save</string>
+    <string name="report_btn_open">Open</string>
+    <string name="report_btn_share">Share</string>
+    <string name="report_saved_success">Report saved successfully</string>
+    <string name="report_save_failed">Failed to save report</string>
+    <string name="report_no_app_open">No app found to open image</string>
+    <string name="report_generate_error">Error generating report</string>
+    <string name="report_no_app_share">No app found to share</string>
+    <string name="report_share_title">Share Report</string>
+    <string name="report_title">YT Analyzer - Diagnostic Report</string>
+    <string name="report_date">Date: %1$s</string>
+    <string name="report_summary_metrics">Status: %1$s | Pings: %2$d | Loss: %3$s | Avg Ping: %4$s</string>
+    <string name="report_verdict">Verdict: %1$s</string>
+    <string name="report_brand_footer">Generated by YT Analyzer Mobile</string>
+
+    <!-- App Header & Alerts -->
+    <string name="header_live_monitor">Live Monitor</string>
+    <string name="update_available_title">New version released — Please Update</string>
+    <string name="update_now_btn">Update Now</string>
+    <string name="update_failed_toast">Update could not be completed</string>
+
+    <!-- Dynamic Progress & Dashboard Status -->
+    <string name="diagnostic_running_progress">Running diagnostic... %1$d%%</string>
+    <string name="status_overall_excellent">Overall Status: Excellent</string>
+    <string name="status_overall_fair">Overall Status: Fair</string>
+    <string name="status_overall_weak">Overall Status: Weak</string>
+    <string name="status_not_connected">Not Connected</string>
 </resources>

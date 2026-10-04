@@ -1,8 +1,16 @@
 package com.example.localization
 
+import androidx.appcompat.app.AppCompatDelegate
+
 enum class AppLanguage(val code: String, val label: String) {
     BN("bn", "বাংলা"),
-    EN("en", "English")
+    EN("en", "English");
+
+    companion object {
+        fun fromCode(code: String?): AppLanguage {
+            return if (code?.startsWith("en", ignoreCase = true) == true) EN else BN
+        }
+    }
 }
 
 object Translations {
@@ -184,7 +192,16 @@ object Translations {
         )
     )
 
-    fun tr(key: String, lang: AppLanguage): String {
-        return strings[key]?.get(lang) ?: strings[key]?.get(AppLanguage.BN) ?: key
+    fun tr(key: String, lang: AppLanguage? = null): String {
+        val effective = lang ?: getCurrentLanguage()
+        return strings[key]?.get(effective) ?: strings[key]?.get(AppLanguage.BN) ?: key
+    }
+
+    fun getCurrentLanguage(): AppLanguage {
+        val locales = AppCompatDelegate.getApplicationLocales()
+        if (!locales.isEmpty) {
+            return AppLanguage.fromCode(locales.get(0)?.language)
+        }
+        return AppLanguage.BN
     }
 }

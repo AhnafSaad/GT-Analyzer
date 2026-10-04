@@ -1,11 +1,14 @@
 package com.example
 
+import android.content.Context
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
-import androidx.activity.ComponentActivity
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.os.LocaleListCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -25,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,7 +50,7 @@ import com.google.android.play.core.install.model.AppUpdateType
 import com.google.android.play.core.install.model.InstallStatus
 import com.google.android.play.core.install.model.UpdateAvailability
 
-class MainActivity : ComponentActivity() {
+class MainActivity : AppCompatActivity() {
 
     private var appUpdateManager: AppUpdateManager? = null
     private var installListener: InstallStateUpdatedListener? = null
@@ -58,7 +63,7 @@ class MainActivity : ComponentActivity() {
             try {
                 Toast.makeText(
                     this,
-                    "আপডেট সম্পন্ন করা সম্ভব হয়নি",
+                    getString(R.string.update_failed_toast),
                     Toast.LENGTH_SHORT
                 ).show()
             } catch (_: Exception) {}
@@ -66,7 +71,15 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val prefs = getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+        val savedLang = prefs.getString("selected_language", "bn") ?: "bn"
+        val currentLocales = AppCompatDelegate.getApplicationLocales()
+        if (currentLocales.isEmpty || currentLocales.get(0)?.language != savedLang) {
+            AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(savedLang))
+        }
+
         super.onCreate(savedInstanceState)
+        window.setBackgroundDrawableResource(R.color.app_background)
         enableEdgeToEdge()
 
         try {
@@ -83,7 +96,13 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MyApplicationTheme {
-                val viewModel: MainViewModel = viewModel()
+                Surface(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    val viewModel: MainViewModel = viewModel()
 
                 val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
                 val language by viewModel.language.collectAsStateWithLifecycle()
@@ -167,7 +186,7 @@ class MainActivity : ComponentActivity() {
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(
-                                            text = "নতুন ভার্সন রিলিজ হয়েছে — Update করুন",
+                                            text = stringResource(R.string.update_available_title),
                                             color = Color.White,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -188,7 +207,7 @@ class MainActivity : ComponentActivity() {
                                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                                         ) {
                                             Text(
-                                                text = "Update Now",
+                                                text = stringResource(R.string.update_now_btn),
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 12.sp
                                             )
@@ -262,6 +281,7 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
 
     override fun onResume() {
         super.onResume()

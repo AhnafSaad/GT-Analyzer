@@ -103,7 +103,7 @@ fun AppHeader(
                                     .background(AppColors.green)
                             )
                             Text(
-                                text = if (language == AppLanguage.BN) "লাইভ মনিটর" else "Live Monitor",
+                                text = androidx.compose.ui.res.stringResource(com.example.R.string.header_live_monitor),
                                 fontSize = 11.sp,
                                 color = AppColors.inkMuted,
                                 fontWeight = FontWeight.Medium

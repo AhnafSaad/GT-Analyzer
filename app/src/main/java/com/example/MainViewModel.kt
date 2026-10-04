@@ -24,6 +24,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.random.Random
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.os.LocaleListCompat
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -31,12 +33,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val diagnosticRepo = DiagnosticRepository(configRepo)
     val speedTestManager = SpeedTestManager()
 
+    private val prefs = application.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+
     // Current Tab & Language
     private val _currentTab = MutableStateFlow(AppTab.DASHBOARD)
     val currentTab = _currentTab.asStateFlow()
 
-    private val _language = MutableStateFlow(AppLanguage.BN) // Default to Bengali per prompt
+    private val _language = MutableStateFlow(getInitialLanguage())
     val language = _language.asStateFlow()
+
+    private fun getInitialLanguage(): AppLanguage {
+        val locales = AppCompatDelegate.getApplicationLocales()
+        if (!locales.isEmpty) {
+            val code = locales.get(0)?.language
+            return AppLanguage.fromCode(code)
+        }
+        val saved = prefs.getString("selected_language", "bn") ?: "bn"
+        return AppLanguage.fromCode(saved)
+    }
 
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing = _isRefreshing.asStateFlow()
@@ -166,7 +180,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleLanguage() {
-        _language.value = if (_language.value == AppLanguage.BN) AppLanguage.EN else AppLanguage.BN
+        val next = if (_language.value == AppLanguage.BN) AppLanguage.EN else AppLanguage.BN
+        setLanguage(next)
+    }
+
+    fun setLanguage(lang: AppLanguage) {
+        prefs.edit().putString("selected_language", lang.code).apply()
+        AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(lang.code))
+        _language.value = lang
     }
 
     fun refreshAll() {

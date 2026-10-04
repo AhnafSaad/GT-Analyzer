@@ -34,10 +34,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -207,17 +209,17 @@ fun DashboardScreen(
     // 3. Weak / Poor: < -65 dBm -> Red (#EF4444)
     val (statusTitle, statusColor, statusLevel) = when {
         displayDbm >= -50 -> Triple(
-            if (language == AppLanguage.BN) "সার্বিক অবস্থা: চমৎকার" else "Overall Status: Excellent",
+            stringResource(R.string.status_overall_excellent),
             Color(0xFF10B981),
             "green"
         )
         displayDbm >= -65 -> Triple(
-            if (language == AppLanguage.BN) "সার্বিক অবস্থা: মোটামুটি ভালো" else "Overall Status: Fair",
+            stringResource(R.string.status_overall_fair),
             Color(0xFFF59E0B),
             "yellow"
         )
         else -> Triple(
-            if (language == AppLanguage.BN) "সার্বিক অবস্থা: দুর্বল" else "Overall Status: Weak",
+            stringResource(R.string.status_overall_weak),
             Color(0xFFEF4444),
             "red"
         )
@@ -385,7 +387,7 @@ fun DashboardScreen(
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            text = if (isWifiConnected) wifiInfo.ssid else (if (language == AppLanguage.BN) "সংযুক্ত নেই" else "Not Connected"),
+                            text = if (isWifiConnected) wifiInfo.ssid else stringResource(R.string.status_not_connected),
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (isWifiConnected) AppColors.ink else AppColors.inkMuted
