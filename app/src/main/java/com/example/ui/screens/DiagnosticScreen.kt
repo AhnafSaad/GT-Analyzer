@@ -110,8 +110,18 @@ fun DiagnosticScreen(
     deviceIp: String,
     language: AppLanguage,
     nodesList: List<DiagnosticWorkflowNode> = emptyList(),
-    onRunDiagnostic: (DiagnosticMode) -> Unit
+    onRunDiagnostic: (DiagnosticMode) -> Unit,
+    wifiNotConnected: Boolean = false,
+    onResetWifiNotConnected: () -> Unit = {}
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    LaunchedEffect(wifiNotConnected) {
+        if (wifiNotConnected) {
+            Toast.makeText(context, "ওয়াইফাই কানেক্ট নেই!", Toast.LENGTH_SHORT).show()
+            onResetWifiNotConnected()
+        }
+    }
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()

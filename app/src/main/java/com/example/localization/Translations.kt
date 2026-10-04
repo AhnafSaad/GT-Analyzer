@@ -169,6 +169,18 @@ object Translations {
         "troubleshootingSuccess" to mapOf(
             AppLanguage.BN to "আপনার নেটওয়ার্ক সংযোগ সম্পূর্ণ স্বাভাবিক আছে।",
             AppLanguage.EN to "Your network connection is completely normal."
+        ),
+        "wifiNotConnectedSignalUnavailable" to mapOf(
+            AppLanguage.BN to "WiFi সংযুক্ত নেই — সিগন্যাল তথ্য অনুপলব্ধ",
+            AppLanguage.EN to "WiFi Not Connected — Signal info unavailable"
+        ),
+        "connectWifiForData" to mapOf(
+            AppLanguage.BN to "ডেটা পাওয়ার জন্য WiFi-তে সংযুক্ত হন",
+            AppLanguage.EN to "Connect to WiFi to view data"
+        ),
+        "connectWifiFirst" to mapOf(
+            AppLanguage.BN to "আগে WiFi-তে সংযুক্ত হন",
+            AppLanguage.EN to "Connect to WiFi first"
         )
     )
 

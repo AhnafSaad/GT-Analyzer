@@ -7,6 +7,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -21,7 +22,9 @@ import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Router
+import androidx.compose.material.icons.filled.SignalWifiOff
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -32,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -62,10 +66,20 @@ fun DashboardScreen(
     thresholds: GlobalThresholds,
     language: AppLanguage,
     onRefresh: () -> Unit,
-    onNavigateToDiagnostic: () -> Unit = {}
+    onNavigateToDiagnostic: () -> Unit = {},
+    wifiNotConnected: Boolean = false,
+    onResetWifiNotConnected: () -> Unit = {},
+    isWifiConnected: Boolean = wifiInfo.isConnected
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(wifiNotConnected) {
+        if (wifiNotConnected) {
+            Toast.makeText(context, "ওয়াইফাই কানেক্ট নেই!", Toast.LENGTH_SHORT).show()
+            onResetWifiNotConnected()
+        }
+    }
 
     // 1. Initial State Check: Initialize actively with system permission state.
     // If true on launch, the banner will never render.
@@ -132,19 +146,28 @@ fun DashboardScreen(
     val wifiManager = remember {
         context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
     }
-    var currentDbm by remember(wifiInfo.rssiDbm) { mutableIntStateOf(wifiInfo.rssiDbm) }
+    var currentDbm by remember(wifiInfo.rssiDbm, isWifiConnected) {
+        mutableIntStateOf(if (isWifiConnected) wifiInfo.rssiDbm else -127)
+    }
     val dbmHistory = remember {
         mutableStateListOf<Double>().apply {
-            if (pingMetrics.dbmHistory.isNotEmpty()) {
-                addAll(pingMetrics.dbmHistory.map { it.toDouble() })
-            } else {
-                repeat(15) { add(wifiInfo.rssiDbm.toDouble()) }
+            if (isWifiConnected) {
+                if (pingMetrics.dbmHistory.isNotEmpty()) {
+                    addAll(pingMetrics.dbmHistory.map { it.toDouble() })
+                } else {
+                    repeat(15) { add(wifiInfo.rssiDbm.toDouble()) }
+                }
             }
         }
     }
 
     // Lifecycle-Aware Aggressive Polling Loop (200ms delay ~ 5 times/sec)
-    LaunchedEffect(lifecycleOwner) {
+    // Only poll when isWifiConnected == true; clear history and pause when disconnected
+    LaunchedEffect(lifecycleOwner, isWifiConnected) {
+        if (!isWifiConnected) {
+            dbmHistory.clear()
+            return@LaunchedEffect
+        }
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (isActive) {
                 val rawRssi = try {
@@ -262,25 +285,70 @@ fun DashboardScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    SignalGauge(
-                        dbm = displayDbm,
-                        label = Translations.tr("signalStrength", language)
-                    )
+                    if (isWifiConnected) {
+                        SignalGauge(
+                            dbm = displayDbm,
+                            label = Translations.tr("signalStrength", language)
+                        )
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
 
-                    VerdictBadge(
-                        title = statusTitle,
-                        scoreText = "$displayDbm dBm • ${"%.1f".format(pingMetrics.currentPingMs)} ms",
-                        level = statusLevel,
-                        customColor = statusColor
-                    )
+                        VerdictBadge(
+                            title = statusTitle,
+                            scoreText = "$displayDbm dBm • ${"%.1f".format(pingMetrics.currentPingMs)} ms",
+                            level = statusLevel,
+                            customColor = statusColor
+                        )
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
+                    } else {
+                        // Neutral placeholder message when WiFi is disconnected
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = AppSpacing.lg),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clip(CircleShape)
+                                    .background(AppColors.border.copy(alpha = 0.5f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.WifiOff,
+                                    contentDescription = null,
+                                    tint = AppColors.inkMuted,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = Translations.tr("wifiNotConnectedSignalUnavailable", language),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AppColors.inkMuted,
+                                textAlign = TextAlign.Center
+                            )
+                        }
 
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
+
+                    // Keep "ডায়াগনস্টিক করুন" button visible but disabled (greyed out) with a short explanation if tapped while disconnected
                     PrimaryButton(
                         text = Translations.tr("runDiagnosticShortcut", language),
                         onClick = onNavigateToDiagnostic,
+                        enabled = isWifiConnected,
+                        disabledClick = {
+                            Toast.makeText(
+                                context,
+                                Translations.tr("connectWifiFirst", language),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -299,13 +367,13 @@ fun DashboardScreen(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(AppColors.primarySoft),
+                            .background(if (isWifiConnected) AppColors.primarySoft else AppColors.border.copy(alpha = 0.5f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Router,
+                            imageVector = if (isWifiConnected) Icons.Default.Router else Icons.Default.WifiOff,
                             contentDescription = null,
-                            tint = AppColors.primary,
+                            tint = if (isWifiConnected) AppColors.primary else AppColors.inkMuted,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -317,25 +385,27 @@ fun DashboardScreen(
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            text = wifiInfo.ssid,
+                            text = if (isWifiConnected) wifiInfo.ssid else (if (language == AppLanguage.BN) "সংযুক্ত নেই" else "Not Connected"),
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
-                            color = AppColors.ink
+                            color = if (isWifiConnected) AppColors.ink else AppColors.inkMuted
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(AppColors.greenSoft)
-                            .border(1.dp, AppColors.greenSoftBorder, RoundedCornerShape(999.dp))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = wifiInfo.band,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = AppColors.green
-                        )
+                    if (isWifiConnected) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(AppColors.greenSoft)
+                                .border(1.dp, AppColors.greenSoftBorder, RoundedCornerShape(999.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = wifiInfo.band,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AppColors.green
+                            )
+                        }
                     }
                 }
 
@@ -345,15 +415,15 @@ fun DashboardScreen(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     MetricChip(
                         label = Translations.tr("linkSpeed", language),
-                        value = "${wifiInfo.linkSpeedMbps} Mbps"
+                        value = if (isWifiConnected) "${wifiInfo.linkSpeedMbps} Mbps" else "—"
                     )
                     MetricChip(
                         label = Translations.tr("frequency", language),
-                        value = "${wifiInfo.frequencyMhz} MHz"
+                        value = if (isWifiConnected) "${wifiInfo.frequencyMhz} MHz" else "—"
                     )
                     MetricChip(
                         label = Translations.tr("localGateway", language),
-                        value = wifiInfo.gatewayIp
+                        value = if (isWifiConnected) wifiInfo.gatewayIp else "—"
                     )
                 }
 
@@ -362,15 +432,15 @@ fun DashboardScreen(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     MetricChip(
                         label = Translations.tr("ipAddress", language),
-                        value = wifiInfo.ipAddress
+                        value = if (isWifiConnected) wifiInfo.ipAddress else "—"
                     )
                     MetricChip(
                         label = "BSSID",
-                        value = wifiInfo.bssid
+                        value = if (isWifiConnected) wifiInfo.bssid else "—"
                     )
                     MetricChip(
                         label = Translations.tr("signalStrength", language),
-                        value = "$displayDbm dBm"
+                        value = if (isWifiConnected) "$displayDbm dBm" else "—"
                     )
                 }
             }
@@ -384,30 +454,34 @@ fun DashboardScreen(
             ) {
                 val pingLatency = pingMetrics.currentPingMs
                 val pingColor = when {
+                    !isWifiConnected -> AppColors.inkMuted
                     pingLatency <= 30.0 -> Color(0xFF10B981) // Green
                     pingLatency <= 80.0 -> Color(0xFFF59E0B) // Amber/Orange
                     else -> Color(0xFFEF4444)                // Red
                 }
                 MetricMiniCard(
                     title = Translations.tr("ping", language),
-                    value = "${"%.1f".format(pingLatency)}",
-                    unit = Translations.tr("ms", language),
-                    status = if (pingLatency <= 30.0) "green" else if (pingLatency <= 80.0) "yellow" else "red",
+                    value = if (isWifiConnected) "%.1f".format(pingLatency) else "—",
+                    unit = if (isWifiConnected) Translations.tr("ms", language) else "",
+                    status = if (isWifiConnected) (if (pingLatency <= 30.0) "green" else if (pingLatency <= 80.0) "yellow" else "red") else "grey",
                     valueColor = pingColor,
+                    enabled = isWifiConnected,
                     modifier = Modifier.weight(1f)
                 )
                 MetricMiniCard(
                     title = Translations.tr("jitter", language),
-                    value = "${"%.1f".format(pingMetrics.jitterMs)}",
-                    unit = Translations.tr("ms", language),
-                    status = if (pingMetrics.jitterMs <= thresholds.jitterGoodMax) "green" else if (pingMetrics.jitterMs <= thresholds.jitterFairMax) "yellow" else "red",
+                    value = if (isWifiConnected) "%.1f".format(pingMetrics.jitterMs) else "—",
+                    unit = if (isWifiConnected) Translations.tr("ms", language) else "",
+                    status = if (isWifiConnected) (if (pingMetrics.jitterMs <= thresholds.jitterGoodMax) "green" else if (pingMetrics.jitterMs <= thresholds.jitterFairMax) "yellow" else "red") else "grey",
+                    enabled = isWifiConnected,
                     modifier = Modifier.weight(1f)
                 )
                 MetricMiniCard(
                     title = Translations.tr("packetLoss", language),
-                    value = "${"%.1f".format(pingMetrics.packetLossPercent)}",
-                    unit = "%",
-                    status = if (pingMetrics.packetLossPercent <= thresholds.packetLossGoodMax) "green" else "red",
+                    value = if (isWifiConnected) "%.1f".format(pingMetrics.packetLossPercent) else "—",
+                    unit = if (isWifiConnected) "%" else "",
+                    status = if (isWifiConnected) (if (pingMetrics.packetLossPercent <= thresholds.packetLossGoodMax) "green" else "red") else "grey",
+                    enabled = isWifiConnected,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -415,20 +489,79 @@ fun DashboardScreen(
 
         // 4. Live Line Chart (Ping & dBm History)
         item {
-            LiveLineChart(
-                title = "${Translations.tr("ping", language)} ${Translations.tr("history", language)}",
-                data = pingMetrics.pingHistory,
-                unit = Translations.tr("ms", language),
-                lineColor = AppColors.primary
-            )
+            if (isWifiConnected && pingMetrics.pingHistory.isNotEmpty()) {
+                LiveLineChart(
+                    title = "${Translations.tr("ping", language)} ${Translations.tr("history", language)}",
+                    data = pingMetrics.pingHistory,
+                    unit = Translations.tr("ms", language),
+                    lineColor = AppColors.primary
+                )
+            } else {
+                EmptyChartCard(
+                    title = "${Translations.tr("ping", language)} ${Translations.tr("history", language)}",
+                    emptyMessage = Translations.tr("connectWifiForData", language)
+                )
+            }
         }
 
         item {
-            LiveLineChart(
-                title = "${Translations.tr("signalStrength", language)} ${Translations.tr("history", language)}",
-                data = dbmHistory,
-                unit = "dBm",
-                lineColor = statusColor
+            if (isWifiConnected && dbmHistory.isNotEmpty()) {
+                LiveLineChart(
+                    title = "${Translations.tr("signalStrength", language)} ${Translations.tr("history", language)}",
+                    data = dbmHistory,
+                    unit = "dBm",
+                    lineColor = statusColor
+                )
+            } else {
+                EmptyChartCard(
+                    title = "${Translations.tr("signalStrength", language)} ${Translations.tr("history", language)}",
+                    emptyMessage = Translations.tr("connectWifiForData", language)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyChartCard(
+    title: String,
+    emptyMessage: String
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(AppRadius.md))
+            .background(AppColors.surface)
+            .border(1.dp, AppColors.border, RoundedCornerShape(AppRadius.md))
+            .padding(AppSpacing.md)
+    ) {
+        Text(
+            text = title,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            color = AppColors.ink
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(90.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.SignalWifiOff,
+                contentDescription = null,
+                tint = AppColors.inkMuted,
+                modifier = Modifier.size(28.dp)
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = emptyMessage,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = AppColors.inkMuted,
+                textAlign = TextAlign.Center
             )
         }
     }
@@ -449,19 +582,21 @@ private fun MetricMiniCard(
     unit: String,
     status: String,
     modifier: Modifier = Modifier,
-    valueColor: Color? = null
+    valueColor: Color? = null,
+    enabled: Boolean = true
 ) {
-    val levelColor = when (status) {
-        "green" -> AppColors.green
-        "yellow" -> AppColors.yellow
+    val levelColor = when {
+        !enabled || status == "grey" -> AppColors.inkMuted.copy(alpha = 0.4f)
+        status == "green" -> AppColors.green
+        status == "yellow" -> AppColors.yellow
         else -> AppColors.red
     }
 
     Surface(
         shape = RoundedCornerShape(AppRadius.md),
-        color = AppColors.surface,
+        color = if (enabled) AppColors.surface else AppColors.surface.copy(alpha = 0.5f),
         modifier = modifier
-            .border(1.dp, AppColors.border, RoundedCornerShape(AppRadius.md))
+            .border(1.dp, if (enabled) AppColors.border else AppColors.border.copy(alpha = 0.5f), RoundedCornerShape(AppRadius.md))
     ) {
         Column(
             modifier = Modifier.padding(AppSpacing.md),
@@ -477,12 +612,30 @@ private fun MetricMiniCard(
                         .clip(CircleShape)
                         .background(levelColor)
                 )
-                Text(text = title, fontSize = 11.sp, color = AppColors.inkMuted, fontWeight = FontWeight.Medium)
+                Text(
+                    text = title,
+                    fontSize = 11.sp,
+                    color = if (enabled) AppColors.inkMuted else AppColors.inkMuted.copy(alpha = 0.5f),
+                    fontWeight = FontWeight.Medium
+                )
             }
             Row(verticalAlignment = Alignment.Bottom) {
-                Text(text = value, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = valueColor ?: AppColors.ink)
-                Spacer(modifier = Modifier.width(3.dp))
-                Text(text = unit, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AppColors.inkSoft, modifier = Modifier.padding(bottom = 2.dp))
+                Text(
+                    text = value,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (enabled) (valueColor ?: AppColors.ink) else AppColors.inkMuted
+                )
+                if (unit.isNotBlank()) {
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = unit,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (enabled) AppColors.inkSoft else AppColors.inkMuted.copy(alpha = 0.5f),
+                        modifier = Modifier.padding(bottom = 2.dp)
+                    )
+                }
             }
         }
     }

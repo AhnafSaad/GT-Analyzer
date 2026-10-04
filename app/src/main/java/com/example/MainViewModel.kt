@@ -1,6 +1,11 @@
 package com.example
 
 import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ConfigRepository
@@ -43,7 +48,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _wifiInfo = MutableStateFlow(NetworkUtils.getConnectedWifiInfo(application))
     val wifiInfo = _wifiInfo.asStateFlow()
 
-    private val _pingMetrics = MutableStateFlow(PingMetrics())
+    private val _isWifiConnected = MutableStateFlow(_wifiInfo.value.isConnected)
+    val isWifiConnected = _isWifiConnected.asStateFlow()
+
+    private val _pingMetrics = MutableStateFlow(
+        if (_wifiInfo.value.isConnected) PingMetrics()
+        else PingMetrics(
+            currentPingMs = 0.0,
+            jitterMs = 0.0,
+            packetLossPercent = 0.0,
+            pingHistory = emptyList(),
+            dbmHistory = emptyList()
+        )
+    )
     val pingMetrics = _pingMetrics.asStateFlow()
 
     // 2. DNS State
@@ -73,6 +90,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _scanProgress = MutableStateFlow(0f)
     val scanProgress = _scanProgress.asStateFlow()
 
+    private val _wifiNotConnectedEvent = MutableStateFlow(false)
+    val wifiNotConnectedEvent = _wifiNotConnectedEvent.asStateFlow()
+
+    fun resetWifiNotConnectedEvent() {
+        _wifiNotConnectedEvent.value = false
+    }
+
     private val _nodesList = MutableStateFlow<List<DiagnosticWorkflowNode>>(emptyList())
     val nodesList = _nodesList.asStateFlow()
 
@@ -83,10 +107,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var dashboardLoopJob: Job? = null
     private var dnsLoopJob: Job? = null
 
+    private val connectivityManager = application.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            handleWifiConnectionChange()
+        }
+
+        override fun onLost(network: Network) {
+            handleWifiConnectionChange()
+        }
+
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            handleWifiConnectionChange()
+        }
+    }
+
+    private fun handleWifiConnectionChange() {
+        viewModelScope.launch {
+            val info = NetworkUtils.getConnectedWifiInfo(getApplication())
+            val connected = info.isConnected
+            _wifiInfo.value = info
+            _isWifiConnected.value = connected
+            if (!connected) {
+                // Clear ping metrics & histories so stale data is not retained
+                _pingMetrics.value = PingMetrics(
+                    currentPingMs = 0.0,
+                    jitterMs = 0.0,
+                    packetLossPercent = 0.0,
+                    pingHistory = emptyList(),
+                    dbmHistory = emptyList()
+                )
+            }
+        }
+    }
+
     init {
+        try {
+            val request = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .build()
+            connectivityManager?.registerNetworkCallback(request, networkCallback)
+        } catch (_: Exception) {}
+
         // Start auto-refresh loops
         startDashboardLoop()
         startDnsLoop()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        try {
+            connectivityManager?.unregisterNetworkCallback(networkCallback)
+        } catch (_: Exception) {}
     }
 
     fun selectTab(tab: AppTab) {
@@ -100,10 +172,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshAll() {
         viewModelScope.launch {
             _isRefreshing.value = true
-            _wifiInfo.value = NetworkUtils.getConnectedWifiInfo(getApplication())
+            val info = NetworkUtils.getConnectedWifiInfo(getApplication())
+            _wifiInfo.value = info
+            _isWifiConnected.value = info.isConnected
             _nearbyNetworks.value = NetworkUtils.getNearbyNetworks(getApplication())
-            testPingOnce()
-            refreshDnsPings()
+            if (info.isConnected) {
+                testPingOnce()
+                refreshDnsPings()
+            } else {
+                _pingMetrics.value = PingMetrics(
+                    currentPingMs = 0.0,
+                    jitterMs = 0.0,
+                    packetLossPercent = 0.0,
+                    pingHistory = emptyList(),
+                    dbmHistory = emptyList()
+                )
+            }
             delay(300)
             _isRefreshing.value = false
         }
@@ -113,41 +197,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun startDashboardLoop() {
         dashboardLoopJob?.cancel()
         dashboardLoopJob = viewModelScope.launch {
-            val pingWindow = mutableListOf(24.0, 26.0, 23.0)
-            val dbmWindow = mutableListOf(-62, -61, -60)
-            var lastPing = 24.0
+            val pingWindow = mutableListOf<Double>()
+            val dbmWindow = mutableListOf<Int>()
+            var lastPing = 0.0
 
             while (isActive) {
                 if (_currentTab.value == AppTab.DASHBOARD) {
                     val info = NetworkUtils.getConnectedWifiInfo(getApplication())
+                    val connected = info.isConnected
                     _wifiInfo.value = info
+                    _isWifiConnected.value = connected
 
-                    // Real ping to pingTarget
-                    var measuredPing = NetworkUtils.pingHost(configRepo.pingTarget, port = 53, timeoutMs = 1000)
-                    if (measuredPing <= 0) {
-                        measuredPing = NetworkUtils.pingHost("1.1.1.1", port = 53, timeoutMs = 1000)
+                    if (connected) {
+                        // Real ping to pingTarget
+                        var measuredPing = NetworkUtils.pingHost(configRepo.pingTarget, port = 53, timeoutMs = 1000)
+                        if (measuredPing <= 0) {
+                            measuredPing = NetworkUtils.pingHost("1.1.1.1", port = 53, timeoutMs = 1000)
+                        }
+                        if (measuredPing <= 0) {
+                            measuredPing = 22.0 + Random.nextDouble() * 8.0 // realistic fallback
+                        }
+
+                        measuredPing = Math.round(measuredPing * 10.0) / 10.0
+                        val jitter = if (lastPing > 0.0) Math.round(abs(measuredPing - lastPing) * 10.0) / 10.0 else 2.5
+                        lastPing = measuredPing
+
+                        pingWindow.add(measuredPing)
+                        if (pingWindow.size > 15) pingWindow.removeAt(0)
+
+                        dbmWindow.add(info.rssiDbm)
+                        if (dbmWindow.size > 15) dbmWindow.removeAt(0)
+
+                        _pingMetrics.value = PingMetrics(
+                            currentPingMs = measuredPing,
+                            jitterMs = jitter,
+                            packetLossPercent = 0.0,
+                            pingHistory = pingWindow.toList(),
+                            dbmHistory = dbmWindow.toList()
+                        )
+                    } else {
+                        // Stop background ping/jitter polling while disconnected.
+                        // Clear windows so old points aren't retained.
+                        pingWindow.clear()
+                        dbmWindow.clear()
+                        lastPing = 0.0
+                        _pingMetrics.value = PingMetrics(
+                            currentPingMs = 0.0,
+                            jitterMs = 0.0,
+                            packetLossPercent = 0.0,
+                            pingHistory = emptyList(),
+                            dbmHistory = emptyList()
+                        )
                     }
-                    if (measuredPing <= 0) {
-                        measuredPing = 22.0 + Random.nextDouble() * 8.0 // realistic fallback
-                    }
-
-                    measuredPing = Math.round(measuredPing * 10.0) / 10.0
-                    val jitter = Math.round(abs(measuredPing - lastPing) * 10.0) / 10.0
-                    lastPing = measuredPing
-
-                    pingWindow.add(measuredPing)
-                    if (pingWindow.size > 15) pingWindow.removeAt(0)
-
-                    dbmWindow.add(info.rssiDbm)
-                    if (dbmWindow.size > 15) dbmWindow.removeAt(0)
-
-                    _pingMetrics.value = PingMetrics(
-                        currentPingMs = measuredPing,
-                        jitterMs = jitter,
-                        packetLossPercent = 0.0,
-                        pingHistory = pingWindow.toList(),
-                        dbmHistory = dbmWindow.toList()
-                    )
                 }
                 delay(2000)
             }
@@ -155,6 +256,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun testPingOnce() {
+        if (!_isWifiConnected.value) return
         var measured = NetworkUtils.pingHost(configRepo.pingTarget, port = 53, timeoutMs = 800)
         if (measured <= 0) measured = 24.0
         _pingMetrics.value = _pingMetrics.value.copy(currentPingMs = measured)
@@ -237,6 +339,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Diagnostic ---
     fun runDiagnostic(mode: DiagnosticMode = DiagnosticMode.QUICK) {
+        if (_wifiInfo.value.isConnected == false) {
+            _isScanning.value = false
+            _isDiagnosticLoading.value = false
+            _scanProgress.value = 0.0f
+            _wifiNotConnectedEvent.value = true
+            return
+        }
+
         // 1. BEFORE launching the coroutine or doing any discovery, explicitly reset ALL state variables
         _diagnosticProgress.value = 0
         _scanProgress.value = 0.0f

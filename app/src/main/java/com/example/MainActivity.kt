@@ -4,18 +4,30 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -25,11 +37,50 @@ import com.example.ui.components.FloatingTabBar
 import com.example.ui.screens.*
 import com.example.ui.theme.AppColors
 import com.example.ui.theme.MyApplicationTheme
+import com.google.android.play.core.appupdate.AppUpdateManager
+import com.google.android.play.core.appupdate.AppUpdateManagerFactory
+import com.google.android.play.core.appupdate.AppUpdateOptions
+import com.google.android.play.core.install.InstallStateUpdatedListener
+import com.google.android.play.core.install.model.AppUpdateType
+import com.google.android.play.core.install.model.InstallStatus
+import com.google.android.play.core.install.model.UpdateAvailability
 
 class MainActivity : ComponentActivity() {
+
+    private var appUpdateManager: AppUpdateManager? = null
+    private var installListener: InstallStateUpdatedListener? = null
+    private val isUpdateDownloaded = mutableStateOf(false)
+
+    private val updateLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode != RESULT_OK) {
+            try {
+                Toast.makeText(
+                    this,
+                    "আপডেট সম্পন্ন করা সম্ভব হয়নি",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } catch (_: Exception) {}
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        try {
+            val manager = AppUpdateManagerFactory.create(this)
+            appUpdateManager = manager
+            installListener = InstallStateUpdatedListener { state ->
+                if (state.installStatus() == InstallStatus.DOWNLOADED) {
+                    isUpdateDownloaded.value = true
+                }
+            }
+            installListener?.let { manager.registerListener(it) }
+            checkForAppUpdate()
+        } catch (_: Exception) {}
+
         setContent {
             MyApplicationTheme {
                 val viewModel: MainViewModel = viewModel()
@@ -39,6 +90,7 @@ class MainActivity : ComponentActivity() {
                 val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
 
                 val wifiInfo by viewModel.wifiInfo.collectAsStateWithLifecycle()
+                val isWifiConnected by viewModel.isWifiConnected.collectAsStateWithLifecycle()
                 val pingMetrics by viewModel.pingMetrics.collectAsStateWithLifecycle()
                 val dnsResolvers by viewModel.dnsResolvers.collectAsStateWithLifecycle()
                 val nearbyNetworks by viewModel.nearbyNetworks.collectAsStateWithLifecycle()
@@ -48,6 +100,8 @@ class MainActivity : ComponentActivity() {
                 val isDiagnosticLoading by viewModel.isDiagnosticLoading.collectAsStateWithLifecycle()
                 val diagnosticProgress by viewModel.diagnosticProgress.collectAsStateWithLifecycle()
                 val nodesList by viewModel.nodesList.collectAsStateWithLifecycle()
+                val wifiNotConnected by viewModel.wifiNotConnectedEvent.collectAsStateWithLifecycle()
+                val updateDownloadedState by isUpdateDownloaded
 
                 // Automatic Location Permission Popup on App Start
                 val context = LocalContext.current
@@ -96,11 +150,58 @@ class MainActivity : ComponentActivity() {
                         )
                     },
                     bottomBar = {
-                        FloatingTabBar(
-                            currentTab = currentTab,
-                            onTabSelected = { viewModel.selectTab(it) },
-                            language = language
-                        )
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            if (updateDownloadedState) {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color(0xFF1E293B),
+                                    shadowElevation = 8.dp,
+                                    border = BorderStroke(1.dp, Color(0xFF334155))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "নতুন ভার্সন রিলিজ হয়েছে — Update করুন",
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Button(
+                                            onClick = {
+                                                try {
+                                                    appUpdateManager?.completeUpdate()
+                                                } catch (_: Exception) {}
+                                            },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = AppColors.primary,
+                                                contentColor = Color.White
+                                            ),
+                                            shape = RoundedCornerShape(999.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = "Update Now",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            FloatingTabBar(
+                                currentTab = currentTab,
+                                onTabSelected = { viewModel.selectTab(it) },
+                                language = language
+                            )
+                        }
                     }
                 ) { innerPadding ->
                     Box(
@@ -120,7 +221,10 @@ class MainActivity : ComponentActivity() {
                                         thresholds = viewModel.configRepo.thresholds,
                                         language = language,
                                         onRefresh = { viewModel.refreshAll() },
-                                        onNavigateToDiagnostic = { viewModel.selectTab(AppTab.DIAGNOSTIC) }
+                                        onNavigateToDiagnostic = { viewModel.selectTab(AppTab.DIAGNOSTIC) },
+                                        wifiNotConnected = wifiNotConnected,
+                                        onResetWifiNotConnected = { viewModel.resetWifiNotConnectedEvent() },
+                                        isWifiConnected = isWifiConnected
                                     )
                                 }
                                 AppTab.DNS -> {
@@ -146,7 +250,9 @@ class MainActivity : ComponentActivity() {
                                         deviceIp = wifiInfo.ipAddress,
                                         language = language,
                                         nodesList = nodesList,
-                                        onRunDiagnostic = { mode -> viewModel.runDiagnostic(mode) }
+                                        onRunDiagnostic = { mode -> viewModel.runDiagnostic(mode) },
+                                        wifiNotConnected = wifiNotConnected,
+                                        onResetWifiNotConnected = { viewModel.resetWifiNotConnectedEvent() }
                                     )
                                 }
                             }
@@ -156,10 +262,50 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-}
 
-@Composable
-fun Greeting(name: String) {
-    androidx.compose.material3.Text(text = "Hello $name!")
+    override fun onResume() {
+        super.onResume()
+        checkForDownloadedUpdate()
+    }
+
+    private fun checkForDownloadedUpdate() {
+        try {
+            appUpdateManager?.appUpdateInfo?.addOnSuccessListener { info ->
+                if (info.installStatus() == InstallStatus.DOWNLOADED) {
+                    isUpdateDownloaded.value = true
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun checkForAppUpdate() {
+        try {
+            val manager = appUpdateManager ?: return
+            manager.appUpdateInfo.addOnSuccessListener { info ->
+                try {
+                    if (info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE
+                        && info.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE)
+                    ) {
+                        manager.startUpdateFlowForResult(
+                            info,
+                            updateLauncher,
+                            AppUpdateOptions.newBuilder(AppUpdateType.FLEXIBLE).build()
+                        )
+                    } else if (info.installStatus() == InstallStatus.DOWNLOADED) {
+                        isUpdateDownloaded.value = true
+                    }
+                } catch (_: Exception) {}
+            }.addOnFailureListener {
+                // Safe no-op in debug/sideloaded builds
+            }
+        } catch (_: Exception) {}
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        try {
+            installListener?.let { appUpdateManager?.unregisterListener(it) }
+        } catch (_: Exception) {}
+    }
 }
 

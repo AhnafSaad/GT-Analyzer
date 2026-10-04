@@ -143,7 +143,8 @@ fun PrimaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     isLoading: Boolean = false,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    disabledClick: (() -> Unit)? = null
 ) {
     val gradient = Brush.linearGradient(
         colors = listOf(AppColors.gradientStart, AppColors.gradientEnd)
@@ -160,7 +161,16 @@ fun PrimaryButton(
             )
             .clip(RoundedCornerShape(AppRadius.pill))
             .background(if (enabled) gradient else Brush.linearGradient(listOf(AppColors.inkMuted, AppColors.inkMuted)))
-            .clickable(enabled = enabled && !isLoading) { onClick() },
+            .clickable(
+                enabled = !isLoading && (enabled || disabledClick != null),
+                onClick = {
+                    if (enabled) {
+                        onClick()
+                    } else {
+                        disabledClick?.invoke()
+                    }
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
         if (isLoading) {
