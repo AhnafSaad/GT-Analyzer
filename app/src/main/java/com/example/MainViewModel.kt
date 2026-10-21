@@ -2,12 +2,14 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.data.ConfigRepository
 import com.example.data.DiagnosticRepository
 import com.example.data.NetworkUtils
@@ -15,6 +17,7 @@ import com.example.data.SpeedTestManager
 import com.example.localization.AppLanguage
 import com.example.model.*
 import com.example.ui.components.AppTab
+import java.util.Locale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,8 +27,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.random.Random
-import androidx.appcompat.app.AppCompatDelegate
-import androidx.core.os.LocaleListCompat
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -33,24 +34,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val diagnosticRepo = DiagnosticRepository(configRepo)
     val speedTestManager = SpeedTestManager()
 
-    private val prefs = application.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
-
     // Current Tab & Language
     private val _currentTab = MutableStateFlow(AppTab.DASHBOARD)
     val currentTab = _currentTab.asStateFlow()
 
-    private val _language = MutableStateFlow(getInitialLanguage())
+    private val _language = MutableStateFlow(AppLanguage.BN) // Default to Bengali per prompt
     val language = _language.asStateFlow()
-
-    private fun getInitialLanguage(): AppLanguage {
-        val locales = AppCompatDelegate.getApplicationLocales()
-        if (!locales.isEmpty) {
-            val code = locales.get(0)?.language
-            return AppLanguage.fromCode(code)
-        }
-        val saved = prefs.getString("selected_language", "bn") ?: "bn"
-        return AppLanguage.fromCode(saved)
-    }
 
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing = _isRefreshing.asStateFlow()
@@ -180,14 +169,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleLanguage() {
-        val next = if (_language.value == AppLanguage.BN) AppLanguage.EN else AppLanguage.BN
-        setLanguage(next)
-    }
-
-    fun setLanguage(lang: AppLanguage) {
-        prefs.edit().putString("selected_language", lang.code).apply()
-        AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(lang.code))
-        _language.value = lang
+        _language.value = if (_language.value == AppLanguage.BN) AppLanguage.EN else AppLanguage.BN
     }
 
     fun refreshAll() {
@@ -378,67 +360,70 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             val clientIp = _wifiInfo.value.ipAddress.ifBlank { "127.0.0.1" }
+            val isBn = _language.value == AppLanguage.BN
+            val waitingPlaceholder = getLocalizedString(R.string.placeholder_waiting)
+            val waitingStatus = getLocalizedString(R.string.status_waiting)
             val initialPendingNodes = listOf(
                 DiagnosticWorkflowNode(
                     stepNumber = 1,
-                    title = "আপনার ডিভাইস",
+                    title = getLocalizedString(R.string.hop_title_device),
                     ip = clientIp,
-                    latencyText = "অপেক্ষমান...",
+                    latencyText = waitingPlaceholder,
                     latencyMs = 0.0,
                     packetLossPercent = 0.0,
                     packetLossText = "0.0%",
                     isReachable = true,
-                    statusText = "অপেক্ষমান",
+                    statusText = waitingStatus,
                     statusLevel = "gray",
                     iconType = "device"
                 ),
                 DiagnosticWorkflowNode(
                     stepNumber = 2,
-                    title = "হোম ওয়াইফাই রাউটার",
+                    title = getLocalizedString(R.string.hop_title_home_router),
                     ip = "192.168.0.1",
-                    latencyText = "অপেক্ষমান...",
+                    latencyText = waitingPlaceholder,
                     packetLossText = "0.0%",
-                    statusText = "অপেক্ষমান",
+                    statusText = waitingStatus,
                     statusLevel = "gray",
                     iconType = "router"
                 ),
                 DiagnosticWorkflowNode(
                     stepNumber = 3,
-                    title = "পরবর্তি ডিভাইস",
-                    ip = "অপেক্ষমান...",
-                    latencyText = "অপেক্ষমান...",
+                    title = getLocalizedString(R.string.hop_title_next_device),
+                    ip = waitingPlaceholder,
+                    latencyText = waitingPlaceholder,
                     packetLossText = "0.0%",
-                    statusText = "অপেক্ষমান",
+                    statusText = waitingStatus,
                     statusLevel = "gray",
                     iconType = "device_next"
                 ),
                 DiagnosticWorkflowNode(
                     stepNumber = 4,
-                    title = "আপস্ট্রিম গেটওয়ে ১",
-                    ip = "অপেক্ষমান...",
-                    latencyText = "অপেক্ষমান...",
+                    title = getLocalizedString(R.string.hop_title_upstream_gateway_n, if (isBn) "১" else "1"),
+                    ip = waitingPlaceholder,
+                    latencyText = waitingPlaceholder,
                     packetLossText = "0.0%",
-                    statusText = "অপেক্ষমান",
+                    statusText = waitingStatus,
                     statusLevel = "gray",
                     iconType = "gateway"
                 ),
                 DiagnosticWorkflowNode(
                     stepNumber = 5,
-                    title = "আপস্ট্রিম গেটওয়ে ২",
-                    ip = "অপেক্ষমান...",
-                    latencyText = "অপেক্ষমান...",
+                    title = getLocalizedString(R.string.hop_title_upstream_gateway_n, if (isBn) "২" else "2"),
+                    ip = waitingPlaceholder,
+                    latencyText = waitingPlaceholder,
                     packetLossText = "0.0%",
-                    statusText = "অপেক্ষমান",
+                    statusText = waitingStatus,
                     statusLevel = "gray",
                     iconType = "gateway"
                 ),
                 DiagnosticWorkflowNode(
                     stepNumber = 6,
-                    title = "ইন্টারনেট",
+                    title = getLocalizedString(R.string.hop_title_internet),
                     ip = "8.8.8.8",
-                    latencyText = "অপেক্ষমান...",
+                    latencyText = waitingPlaceholder,
                     packetLossText = "0.0%",
-                    statusText = "অপেক্ষমান",
+                    statusText = waitingStatus,
                     statusLevel = "gray",
                     iconType = "internet"
                 )
@@ -493,6 +478,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val success = configRepo.fetchRemoteConfig()
             _backendConnected.value = success
+        }
+    }
+
+    private fun getLocalizedString(resId: Int, vararg formatArgs: Any): String {
+        return try {
+            val app = getApplication<Application>()
+            val config = Configuration(app.resources.configuration)
+            config.setLocale(Locale(_language.value.code))
+            val localizedContext = app.createConfigurationContext(config)
+            localizedContext.getString(resId, *formatArgs)
+        } catch (_: Exception) {
+            getApplication<Application>().getString(resId, *formatArgs)
         }
     }
 }

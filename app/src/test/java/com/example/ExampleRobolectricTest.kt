@@ -17,15 +17,15 @@ class ExampleRobolectricTest {
   fun `read string from context`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
-    assertEquals("YT Analyzer", appName)
+    assertEquals("YT Wifi Analyzer", appName)
   }
 
   @Test
   fun `verify translations dictionary keys exist`() {
     val bnTitle = com.example.localization.Translations.tr("appName", com.example.localization.AppLanguage.BN)
     val enTitle = com.example.localization.Translations.tr("appName", com.example.localization.AppLanguage.EN)
-    assertEquals("YT Analyzer", bnTitle)
-    assertEquals("YT Analyzer", enTitle)
+    assertEquals("ওয়াইটি ওয়াইফাই অ্যানালাইজার", bnTitle)
+    assertEquals("YT Wifi Analyzer", enTitle)
   }
 
   @Test
@@ -189,7 +189,7 @@ class ExampleRobolectricTest {
 
     val report = com.example.ui.screens.generateDiagnosticReportText(result)
 
-    org.junit.Assert.assertTrue(report.contains("YT Analyzer Network Diagnostic Report"))
+    org.junit.Assert.assertTrue(report.contains("YT Wifi Analyzer Network Diagnostic Report"))
     org.junit.Assert.assertTrue(report.contains("Node Name: আপনার ডিভাইস"))
     org.junit.Assert.assertTrue(report.contains("Status: ভালো"))
     org.junit.Assert.assertTrue(report.contains("5 packets transmitted, 5 received, 0% packet loss"))

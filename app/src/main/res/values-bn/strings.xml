@@ -1,90 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">ওয়াইটি অ্যানালাইজার</string>
-
-    <!-- Troubleshooting Note -->
+    <string name="app_name">ওয়াইটি ওয়াইফাই অ্যানালাইজার</string>
     <string name="troubleshooting_title">ট্রাবলশুটিং নোট</string>
-    <string name="troubleshooting_router_issue">আপনার হোম ওয়াইফাই রাউটারে সমস্যা এটা ঠিক করে পুনরায় ডায়াগনস্টিক চালান।</string>
-    <string name="troubleshooting_upstream_issue">আপনার হোম ওয়াইফাই রাউটারের পরের ডিভাইসে সমস্যা।</string>
-    <string name="troubleshooting_issue_at_node">%1$s এ সমস্যা।</string>
-    <string name="troubleshooting_internet_issue">আপনার ইন্টারনেট সংযোগে সমস্যা, আইএসপি (ISP)-এর সাথে যোগাযোগ করুন।</string>
-    <string name="troubleshooting_success">আপনার নেটওয়ার্ক সংযোগ সম্পূর্ণ স্বাভাবিক আছে।</string>
-    <string name="troubleshooting_tag_router_issue">রাউটার সমস্যা</string>
-    <string name="troubleshooting_tag_issue">সমস্যা</string>
-    <string name="troubleshooting_tag_isp_issue">আইএসপি সমস্যা</string>
-    <string name="troubleshooting_tag_normal">স্বাভাবিক</string>
-    <string name="troubleshooting_step_router">ধাপ ১: ডিভাইস ➔ হোম রাউটার</string>
-    <string name="troubleshooting_step_middle">ধাপ %1$d: %2$s</string>
-    <string name="troubleshooting_step_internet">ধাপ ৩: ইন্টারনেট / আইএসপি</string>
-    <string name="troubleshooting_step_success">সংযোগ সম্পূর্ণ স্বাভাবিক</string>
+    <string name="troubleshooting_router_issue">আপনার হোম ওয়াইফাই রাউটারে সমস্যা এটা ঠিক করে পুনরায় ডায়াগোন্সটিক চালান।</string>
+    <string name="troubleshooting_upstream_issue">আপনার রাউটার থেকে পরবর্তি ডিভাইসে সমস্যা।</string>
+    <string name="troubleshooting_internet_issue">আপনার ইন্টারনেট কানেকশনে সমস্যা , ISP প্রোভাইডরের সাথে যোগাযোগ করুন ।</string>
+    <string name="troubleshooting_success">আপনার ইন্টারনেট সংযোগ সম্পূর্ণ স্বাভাবিক আছে।</string>
 
-    <!-- Node Titles & Statuses -->
-    <string name="node_device">আপনার ডিভাইস</string>
-    <string name="node_home_router">হোম ওয়াইফাই রাউটার</string>
-    <string name="node_next_device">পরবর্তি ডিভাইস</string>
-    <string name="node_upstream_gateway">আপস্ট্রিম গেটওয়ে %1$s</string>
-    <string name="node_internet">ইন্টারনেট</string>
-    <string name="status_good">ভালো</string>
+    <!-- Diagnostic Hop Card Strings -->
+    <string name="status_waiting">অপেক্ষমান</string>
     <string name="status_normal">স্বাভাবিক</string>
+    <string name="status_good">ভালো</string>
     <string name="status_problem">সমস্যা</string>
+    <string name="status_issue">সমস্যা</string>
     <string name="status_icmp_blocked">ICMP বন্ধ আছে</string>
-    <string name="status_unknown">অজানা</string>
-    <string name="status_pending">অপেক্ষমান...</string>
+    <string name="status_timeout">টাইমআউট</string>
 
-    <!-- Hop Card Labels -->
-    <string name="label_ip_address">আইপি অ্যাড্রেস</string>
-    <string name="label_ping_latency">পিং লেটেন্সি</string>
-    <string name="label_packet_loss">প্যাকেট লস</string>
+    <string name="placeholder_waiting">অপেক্ষমান...</string>
+    <string name="placeholder_waiting_short">অপেক্ষমান</string>
 
-    <!-- Infographic & Diagnostic Details -->
-    <string name="dynamic_path_analysis">ডায়নামিক নেটওয়ার্ক পাথ বিশ্লেষণ ও ডায়াগনস্টিক</string>
-    <string name="run_diagnostic_infographic_hint">ডিভাইস ➔ হোম ওয়াইফাই রাউটার ➔ আপস্ট্রিম গেটওয়ে ১ ➔ আপস্ট্রিম গেটওয়ে ২ ➔ ইন্টারনেট এর লাইভ পাথ মানচিত্র দেখতে ডায়াগনস্টিক চালান</string>
-    <string name="preview_device">ডিভাইস</string>
-    <string name="preview_router">রাউটার</string>
-    <string name="preview_gw1">গেটওয়ে ১</string>
-    <string name="preview_gw2">গেটওয়ে ২</string>
-    <string name="preview_internet">ইন্টারনেট</string>
-    <string name="toast_wifi_not_connected">ওয়াইফাই কানেক্ট নেই!</string>
+    <string name="hop_title_device">আপনার ডিভাইস</string>
+    <string name="hop_title_home_router">হোম ওয়াইফাই রাউটার</string>
+    <string name="hop_title_next_device">পরবর্তি ডিভাইস</string>
+    <string name="hop_title_upstream_gateway">আপস্ট্রিম গেটওয়ে</string>
+    <string name="hop_title_upstream_gateway_n">আপস্ট্রিম গেটওয়ে %s</string>
+    <string name="hop_title_internet">ইন্টারনেট</string>
 
-    <!-- Metrics & TTL -->
-    <string name="isp_overhead">আইএসপি ট্রানজিট</string>
-    <string name="latency_split_desc">নেটওয়ার্ক সেগমেন্টভিত্তিক লেটেন্সি বিভাজন</string>
-    <string name="ttl_step1_desc">ডিভাইস প্যাকেট পাঠায় TTL=1 সহ। হোম রাউটার প্যাকেট পেয়ে TTL বিয়োগ করে 0 করে এবং \'ICMP Time Exceeded\' বার্তা পাঠিয়ে নিজের আইপি প্রকাশ করে।</string>
-    <string name="ttl_step2_desc">ডিভাইস প্যাকেট পাঠায় TTL=2 সহ। হোম রাউটার 1 বিয়োগ করে ফরোয়ার্ড করে। ট্রানজিট পাথ রাউটার উত্তর দিলে এটি প্রথম এক্সটার্নাল হপ প্রকাশ করে, তবে এটি রাউটারের WAN গেটওয়ের প্রমাণ নয় (ট্রেসরুট কেবল পাথ অ্যানালাইসিস)।</string>
-    <string name="ttl_step3_desc">স্বাভাবিক ইন্টারনেট ব্রাউজিং ও গেমিং ডেটা TTL=64 নিয়ে চলে, ফলে সকল হপ অতিক্রম করে সার্ভারে পৌঁছায়।</string>
-
-    <!-- Report Generation -->
-    <string name="report_status_healthy">Stable (সবকিছু স্বাভাবিক)</string>
-    <string name="report_status_router_issue">Router Issue (হোম রাউটার সমস্যা)</string>
-    <string name="report_status_isp_gw_issue">ISP Gateway Issue (আইএসপি গেটওয়ে সমস্যা)</string>
-    <string name="report_status_isp_backbone_issue">ISP Backbone Issue (ব্যাকবোন সমস্যা)</string>
-    <string name="report_status_destination_issue">Internet Target Issue (ইন্টারনেট লক্ষ্য সমস্যা)</string>
-    <string name="report_status_disconnected">Disconnected (ইন্টারনেট বিচ্ছিন্ন)</string>
-    <string name="report_btn_save">সেভ করুন</string>
-    <string name="report_btn_open">ওপেন করুন</string>
-    <string name="report_btn_share">শেয়ার করুন</string>
-    <string name="report_saved_success">রিপোর্ট সফলভাবে সংরক্ষণ করা হয়েছে</string>
-    <string name="report_save_failed">রিপোর্ট সংরক্ষণে ত্রুটি হয়েছে</string>
-    <string name="report_no_app_open">ছবি ওপেন করার মতো কোনো অ্যাপ পাওয়া যায়নি</string>
-    <string name="report_generate_error">রিপোর্ট তৈরিতে সমস্যা হয়েছে</string>
-    <string name="report_no_app_share">শেয়ার করার মতো অ্যাপ পাওয়া যায়নি</string>
-    <string name="report_share_title">শেয়ার করুন</string>
-    <string name="report_title">ওয়াইটি অ্যানালাইজার - ডায়াগনস্টিক রিপোর্ট</string>
-    <string name="report_date">তারিখ: %1$s</string>
-    <string name="report_summary_metrics">স্ট্যাটাস: %1$s | পিংস: %2$d | লস: %3$s | গড় পিং: %4$s</string>
-    <string name="report_verdict">সিদ্ধান্ত: %1$s</string>
-    <string name="report_brand_footer">ওয়াইটি অ্যানালাইজার মোবাইল দ্বারা তৈরি</string>
-
-    <!-- App Header & Alerts -->
-    <string name="header_live_monitor">লাইভ মনিটর</string>
-    <string name="update_available_title">নতুন ভার্সন রিলিজ হয়েছে — Update করুন</string>
-    <string name="update_now_btn">Update Now</string>
-    <string name="update_failed_toast">আপডেট সম্পন্ন করা সম্ভব হয়নি</string>
-
-    <!-- Dynamic Progress & Dashboard Status -->
-    <string name="diagnostic_running_progress">ডায়াগনস্টিক চলছে... %1$d%%</string>
-    <string name="status_overall_excellent">সার্বিক অবস্থা: চমৎকার</string>
-    <string name="status_overall_fair">সার্বিক অবস্থা: মোটামুটি ভালো</string>
-    <string name="status_overall_weak">সার্বিক অবস্থা: দুর্বল</string>
-    <string name="status_not_connected">সংযুক্ত নেই</string>
+    <string name="hop_label_ip">আইপি অ্যাড্রেস</string>
+    <string name="hop_label_latency">পিং লেটেন্সি</string>
+    <string name="hop_label_packet_loss">প্যাকেট লস</string>
+    <string name="hop_step_format">%s.</string>
 </resources>

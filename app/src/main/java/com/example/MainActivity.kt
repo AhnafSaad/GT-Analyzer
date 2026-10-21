@@ -1,17 +1,20 @@
 package com.example
 
-import android.content.Context
 import android.Manifest
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.content.res.Resources
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.app.AppCompatDelegate
-import androidx.core.os.LocaleListCompat
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.BorderStroke
@@ -20,7 +23,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -28,14 +30,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import java.util.Locale
 import com.example.ui.components.AppHeader
 import com.example.ui.components.AppTab
 import com.example.ui.components.FloatingTabBar
@@ -50,7 +53,7 @@ import com.google.android.play.core.install.model.AppUpdateType
 import com.google.android.play.core.install.model.InstallStatus
 import com.google.android.play.core.install.model.UpdateAvailability
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : ComponentActivity() {
 
     private var appUpdateManager: AppUpdateManager? = null
     private var installListener: InstallStateUpdatedListener? = null
@@ -63,7 +66,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 Toast.makeText(
                     this,
-                    getString(R.string.update_failed_toast),
+                    "আপডেট সম্পন্ন করা সম্ভব হয়নি",
                     Toast.LENGTH_SHORT
                 ).show()
             } catch (_: Exception) {}
@@ -71,15 +74,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        val prefs = getSharedPreferences("app_settings", Context.MODE_PRIVATE)
-        val savedLang = prefs.getString("selected_language", "bn") ?: "bn"
-        val currentLocales = AppCompatDelegate.getApplicationLocales()
-        if (currentLocales.isEmpty || currentLocales.get(0)?.language != savedLang) {
-            AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(savedLang))
-        }
-
         super.onCreate(savedInstanceState)
-        window.setBackgroundDrawableResource(R.color.app_background)
         enableEdgeToEdge()
 
         try {
@@ -96,13 +91,7 @@ class MainActivity : AppCompatActivity() {
 
         setContent {
             MyApplicationTheme {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background),
-                    color = MaterialTheme.colorScheme.background
-                ) {
-                    val viewModel: MainViewModel = viewModel()
+                val viewModel: MainViewModel = viewModel()
 
                 val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
                 val language by viewModel.language.collectAsStateWithLifecycle()
@@ -155,124 +144,146 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                Scaffold(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(AppColors.bg),
-                    containerColor = AppColors.bg,
-                    topBar = {
-                        AppHeader(
-                            language = language,
-                            onToggleLanguage = { viewModel.toggleLanguage() },
-                            onReload = { viewModel.refreshAll() },
-                            isRefreshing = isRefreshing
-                        )
-                    },
-                    bottomBar = {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            if (updateDownloadedState) {
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = Color(0xFF1E293B),
-                                    shadowElevation = 8.dp,
-                                    border = BorderStroke(1.dp, Color(0xFF334155))
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                val localizedConfiguration = remember(language) {
+                    Configuration(context.resources.configuration).apply {
+                        setLocale(Locale(language.code))
+                    }
+                }
+                val localizedResources = remember(language) {
+                    context.createConfigurationContext(localizedConfiguration).resources
+                }
+                val localizedContext = remember(language) {
+                    object : ContextWrapper(context), ActivityResultRegistryOwner {
+                        override fun getResources(): Resources = localizedResources
+                        override val activityResultRegistry: ActivityResultRegistry
+                            get() = (baseContext as ActivityResultRegistryOwner).activityResultRegistry
+                    }
+                }
+
+                CompositionLocalProvider(
+                    LocalConfiguration provides localizedConfiguration,
+                    LocalContext provides localizedContext,
+                    LocalActivityResultRegistryOwner provides this@MainActivity
+                ) {
+                    Scaffold(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(AppColors.bg),
+                        containerColor = AppColors.bg,
+                        topBar = {
+                            AppHeader(
+                                language = language,
+                                onToggleLanguage = { viewModel.toggleLanguage() },
+                                onReload = { viewModel.refreshAll() },
+                                isRefreshing = isRefreshing
+                            )
+                        },
+                        bottomBar = {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                if (updateDownloadedState) {
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color(0xFF1E293B),
+                                        shadowElevation = 8.dp,
+                                        border = BorderStroke(1.dp, Color(0xFF334155))
                                     ) {
-                                        Text(
-                                            text = stringResource(R.string.update_available_title),
-                                            color = Color.White,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Button(
-                                            onClick = {
-                                                try {
-                                                    appUpdateManager?.completeUpdate()
-                                                } catch (_: Exception) {}
-                                            },
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = AppColors.primary,
-                                                contentColor = Color.White
-                                            ),
-                                            shape = RoundedCornerShape(999.dp),
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
                                             Text(
-                                                text = stringResource(R.string.update_now_btn),
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 12.sp
+                                                text = "নতুন ভার্সন রিলিজ হয়েছে — Update করুন",
+                                                color = Color.White,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.weight(1f)
                                             )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Button(
+                                                onClick = {
+                                                    try {
+                                                        appUpdateManager?.completeUpdate()
+                                                    } catch (_: Exception) {}
+                                                },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = AppColors.primary,
+                                                    contentColor = Color.White
+                                                ),
+                                                shape = RoundedCornerShape(999.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Update Now",
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 12.sp
+                                                )
+                                            }
                                         }
                                     }
                                 }
+                                FloatingTabBar(
+                                    currentTab = currentTab,
+                                    onTabSelected = { viewModel.selectTab(it) },
+                                    language = language
+                                )
                             }
-                            FloatingTabBar(
-                                currentTab = currentTab,
-                                onTabSelected = { viewModel.selectTab(it) },
-                                language = language
-                            )
                         }
-                    }
-                ) { innerPadding ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding)
-                    ) {
-                        Crossfade(
-                            targetState = currentTab,
-                            label = "tabCrossfade"
-                        ) { tab ->
-                            when (tab) {
-                                AppTab.DASHBOARD -> {
-                                    DashboardScreen(
-                                        wifiInfo = wifiInfo,
-                                        pingMetrics = pingMetrics,
-                                        thresholds = viewModel.configRepo.thresholds,
-                                        language = language,
-                                        onRefresh = { viewModel.refreshAll() },
-                                        onNavigateToDiagnostic = { viewModel.selectTab(AppTab.DIAGNOSTIC) },
-                                        wifiNotConnected = wifiNotConnected,
-                                        onResetWifiNotConnected = { viewModel.resetWifiNotConnectedEvent() },
-                                        isWifiConnected = isWifiConnected
-                                    )
-                                }
-                                AppTab.DNS -> {
-                                    DnsCheckScreen(
-                                        resolvers = dnsResolvers,
-                                        thresholds = viewModel.configRepo.thresholds,
-                                        language = language
-                                    )
-                                }
-                                AppTab.NEARBY -> {
-                                    NearbyNetworksScreen(
-                                        networks = nearbyNetworks,
-                                        isScanning = isScanning,
-                                        language = language,
-                                        onScan = { viewModel.scanNearbyNetworks() }
-                                    )
-                                }
-                                AppTab.DIAGNOSTIC -> {
-                                    DiagnosticScreen(
-                                        result = diagnosticResult,
-                                        isLoading = isDiagnosticLoading,
-                                        progressPercent = diagnosticProgress,
-                                        deviceIp = wifiInfo.ipAddress,
-                                        language = language,
-                                        nodesList = nodesList,
-                                        onRunDiagnostic = { mode -> viewModel.runDiagnostic(mode) },
-                                        wifiNotConnected = wifiNotConnected,
-                                        onResetWifiNotConnected = { viewModel.resetWifiNotConnectedEvent() }
-                                    )
+                    ) { innerPadding ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                        ) {
+                            Crossfade(
+                                targetState = currentTab,
+                                label = "tabCrossfade"
+                            ) { tab ->
+                                when (tab) {
+                                    AppTab.DASHBOARD -> {
+                                        DashboardScreen(
+                                            wifiInfo = wifiInfo,
+                                            pingMetrics = pingMetrics,
+                                            thresholds = viewModel.configRepo.thresholds,
+                                            language = language,
+                                            onRefresh = { viewModel.refreshAll() },
+                                            onNavigateToDiagnostic = { viewModel.selectTab(AppTab.DIAGNOSTIC) },
+                                            wifiNotConnected = wifiNotConnected,
+                                            onResetWifiNotConnected = { viewModel.resetWifiNotConnectedEvent() },
+                                            isWifiConnected = isWifiConnected
+                                        )
+                                    }
+                                    AppTab.DNS -> {
+                                        DnsCheckScreen(
+                                            resolvers = dnsResolvers,
+                                            thresholds = viewModel.configRepo.thresholds,
+                                            language = language
+                                        )
+                                    }
+                                    AppTab.NEARBY -> {
+                                        NearbyNetworksScreen(
+                                            networks = nearbyNetworks,
+                                            isScanning = isScanning,
+                                            language = language,
+                                            onScan = { viewModel.scanNearbyNetworks() }
+                                        )
+                                    }
+                                    AppTab.DIAGNOSTIC -> {
+                                        DiagnosticScreen(
+                                            result = diagnosticResult,
+                                            isLoading = isDiagnosticLoading,
+                                            progressPercent = diagnosticProgress,
+                                            deviceIp = wifiInfo.ipAddress,
+                                            language = language,
+                                            nodesList = nodesList,
+                                            onRunDiagnostic = { mode -> viewModel.runDiagnostic(mode) },
+                                            wifiNotConnected = wifiNotConnected,
+                                            onResetWifiNotConnected = { viewModel.resetWifiNotConnectedEvent() }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -281,7 +292,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
-}
 
     override fun onResume() {
         super.onResume()

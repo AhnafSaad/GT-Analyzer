@@ -80,14 +80,14 @@ fun AppHeader(
                                 text = "YT",
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = AppColors.ink
+                                color = AppColors.primary
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "Analyzer",
+                                text = "Wifi Analyzer",
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = AppColors.primary
+                                color = AppColors.ink
                             )
                         }
 
@@ -103,7 +103,7 @@ fun AppHeader(
                                     .background(AppColors.green)
                             )
                             Text(
-                                text = androidx.compose.ui.res.stringResource(com.example.R.string.header_live_monitor),
+                                text = if (language == AppLanguage.BN) "লাইভ মনিটর" else "Live Monitor",
                                 fontSize = 11.sp,
                                 color = AppColors.inkMuted,
                                 fontWeight = FontWeight.Medium

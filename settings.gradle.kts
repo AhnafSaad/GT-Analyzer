@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "YT Analyzer"
+rootProject.name = "YT Wifi Analyzer"
 
 include(":app")

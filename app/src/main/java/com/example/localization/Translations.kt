@@ -1,21 +1,13 @@
 package com.example.localization
 
-import androidx.appcompat.app.AppCompatDelegate
-
 enum class AppLanguage(val code: String, val label: String) {
     BN("bn", "বাংলা"),
-    EN("en", "English");
-
-    companion object {
-        fun fromCode(code: String?): AppLanguage {
-            return if (code?.startsWith("en", ignoreCase = true) == true) EN else BN
-        }
-    }
+    EN("en", "English")
 }
 
 object Translations {
     private val strings = mapOf(
-        "appName" to mapOf(AppLanguage.BN to "YT Analyzer", AppLanguage.EN to "YT Analyzer"),
+        "appName" to mapOf(AppLanguage.BN to "ওয়াইটি ওয়াইফাই অ্যানালাইজার", AppLanguage.EN to "YT Wifi Analyzer"),
         "dashboard" to mapOf(AppLanguage.BN to "ড্যাশবোর্ড", AppLanguage.EN to "Dashboard"),
         "gaming" to mapOf(AppLanguage.BN to "গেমিং", AppLanguage.EN to "Gaming"),
         "dns" to mapOf(AppLanguage.BN to "ডিএনএস", AppLanguage.EN to "DNS Check"),
@@ -192,16 +184,7 @@ object Translations {
         )
     )
 
-    fun tr(key: String, lang: AppLanguage? = null): String {
-        val effective = lang ?: getCurrentLanguage()
-        return strings[key]?.get(effective) ?: strings[key]?.get(AppLanguage.BN) ?: key
-    }
-
-    fun getCurrentLanguage(): AppLanguage {
-        val locales = AppCompatDelegate.getApplicationLocales()
-        if (!locales.isEmpty) {
-            return AppLanguage.fromCode(locales.get(0)?.language)
-        }
-        return AppLanguage.BN
+    fun tr(key: String, lang: AppLanguage): String {
+        return strings[key]?.get(lang) ?: strings[key]?.get(AppLanguage.BN) ?: key
     }
 }
