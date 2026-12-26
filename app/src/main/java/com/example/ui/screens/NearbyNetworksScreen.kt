@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -27,7 +29,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -37,21 +41,38 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.localization.AppLanguage
 import com.example.localization.Translations
 import com.example.model.NearbyWifiNetwork
+import com.example.model.RoomMeasurement
+import com.example.model.WifiInfoData
 import com.example.ui.components.CardContainer
 import com.example.ui.components.PrimaryButton
 import com.example.ui.theme.AppColors
 import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
 
+private enum class HeatmapSubTab(val key: String) {
+    MY_SIGNAL("mySignalSubTab"),
+    NEIGHBOURS("neighboursSubTab")
+}
+
 @Composable
 fun NearbyNetworksScreen(
     networks: List<NearbyWifiNetwork>,
     isScanning: Boolean,
     language: AppLanguage,
-    onScan: () -> Unit
+    onScan: () -> Unit,
+    roomMeasurements: List<RoomMeasurement> = emptyList(),
+    isMeasuringRoom: Boolean = false,
+    roomMeasureProgress: Float = 0f,
+    roomMeasureErrorKey: String? = null,
+    onMeasureRoom: (String) -> Unit = {},
+    onDeleteRoom: (String) -> Unit = {},
+    onClearRooms: () -> Unit = {},
+    onDismissRoomError: () -> Unit = {},
+    wifiInfo: WifiInfoData = WifiInfoData()
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    var selectedSubTab by remember { mutableStateOf(HeatmapSubTab.MY_SIGNAL) }
 
     // 1. Initial State Check: Initialize actively with system permission state.
     var hasLocationPermission by remember {
@@ -102,16 +123,92 @@ fun NearbyNetworksScreen(
         }.toTypedArray()
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = AppSpacing.lg),
-        verticalArrangement = Arrangement.spacedBy(AppSpacing.md),
-        contentPadding = PaddingValues(top = AppSpacing.md, bottom = 100.dp)
-    ) {
-        // Location Permission Banner if not granted
-        if (!hasLocationPermission) {
-            item {
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Segmented Pill Control ("My Signal" default / "Neighbours")
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AppSpacing.lg, vertical = AppSpacing.sm),
+            shape = RoundedCornerShape(AppRadius.xl),
+            color = AppColors.surface,
+            tonalElevation = 2.dp,
+            shadowElevation = 4.dp
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HeatmapSubTab.values().forEach { subTab ->
+                    val isSelected = selectedSubTab == subTab
+                    val bgColor by animateColorAsState(
+                        targetValue = if (isSelected) AppColors.primary else Color.Transparent,
+                        label = "heatmapSubTabBg"
+                    )
+                    val textColor by animateColorAsState(
+                        targetValue = if (isSelected) AppColors.white else AppColors.inkSoft,
+                        label = "heatmapSubTabText"
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(AppRadius.pill))
+                            .background(bgColor)
+                            .clickable { selectedSubTab = subTab }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag(
+                                if (subTab == HeatmapSubTab.MY_SIGNAL) "heatmap_tab_my_signal"
+                                else "heatmap_tab_neighbours"
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = Translations.tr(subTab.key, language),
+                            fontSize = 13.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                            color = textColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        when (selectedSubTab) {
+            HeatmapSubTab.MY_SIGNAL -> {
+                MySignalContent(
+                    wifiInfo = wifiInfo,
+                    nearbyNetworks = networks,
+                    measurements = roomMeasurements,
+                    isMeasuring = isMeasuringRoom,
+                    measureProgress = roomMeasureProgress,
+                    measureErrorKey = roomMeasureErrorKey,
+                    hasLocationPermission = hasLocationPermission,
+                    language = language,
+                    onRequestPermission = { permissionLauncher.launch(permissionsToRequest) },
+                    onMeasureRoom = onMeasureRoom,
+                    onDeleteRoom = onDeleteRoom,
+                    onClearAll = onClearRooms,
+                    onDismissError = onDismissRoomError
+                )
+            }
+
+            HeatmapSubTab.NEIGHBOURS -> {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = AppSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(AppSpacing.md),
+                    contentPadding = PaddingValues(top = AppSpacing.xs, bottom = 100.dp)
+                ) {
+                    // Location Permission Banner if not granted
+                    if (!hasLocationPermission) {
+                        item {
                 Surface(
                     color = AppColors.yellowSoft,
                     shape = RoundedCornerShape(AppRadius.md),
@@ -140,10 +237,12 @@ fun NearbyNetworksScreen(
                         }
                         Box(
                             modifier = Modifier
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(AppRadius.pill))
                                 .background(AppColors.primary)
                                 .clickable { permissionLauncher.launch(permissionsToRequest) }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = Translations.tr("grantPermission", language),
@@ -171,25 +270,53 @@ fun NearbyNetworksScreen(
                         color = AppColors.ink
                     )
                     Text(
-                        text = "${networks.size} networks discovered",
+                        text = if (language == AppLanguage.BN) {
+                            "${networks.size}${Translations.tr("networksDiscovered", language)}"
+                        } else {
+                            "${networks.size} ${Translations.tr("networksDiscovered", language)}"
+                        },
                         fontSize = 12.sp,
                         color = AppColors.inkMuted
                     )
                 }
 
-                Box(modifier = Modifier.width(150.dp)) {
-                    PrimaryButton(
-                        text = if (isScanning) Translations.tr("scanning", language) else Translations.tr("scanNetworks", language),
-                        onClick = {
-                            if (!hasLocationPermission) {
-                                permissionLauncher.launch(permissionsToRequest)
-                            } else {
-                                onScan()
-                            }
-                        },
-                        isLoading = isScanning,
-                        modifier = Modifier.height(42.dp)
-                    )
+                Surface(
+                    onClick = {
+                        if (!hasLocationPermission) {
+                            permissionLauncher.launch(permissionsToRequest)
+                        } else if (!isScanning) {
+                            onScan()
+                        }
+                    },
+                    enabled = !isScanning,
+                    shape = RoundedCornerShape(AppRadius.pill),
+                    color = AppColors.greenSoft,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, AppColors.greenSoftBorder),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("scan_nearby_networks_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isScanning) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = AppColors.greenDark,
+                                strokeWidth = 2.dp
+                            )
+                        }
+                        Text(
+                            text = if (isScanning) Translations.tr("scanning", language) else Translations.tr("scanNetworks", language),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AppColors.greenDark,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -224,6 +351,9 @@ fun NearbyNetworksScreen(
 
         items(networks, key = { it.bssid + it.ssid }) { network ->
             NearbyNetworkItem(network = network)
+        }
+                }
+            }
         }
     }
 }

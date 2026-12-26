@@ -30,4 +30,27 @@
     <string name="hop_label_latency">পিং লেটেন্সি</string>
     <string name="hop_label_packet_loss">প্যাকেট লস</string>
     <string name="hop_step_format">%s.</string>
+
+    <!-- Heatmap & My Signal Strings -->
+    <string name="heatmap_tab">হিটম্যাপ</string>
+    <string name="my_signal_sub_tab">আমার সিগন্যাল</string>
+    <string name="neighbours_sub_tab">প্রতিবেশী</string>
+    <string name="measure_room">এখানে পরিমাপ করুন</string>
+    <string name="measuring">পরিমাপ হচ্ছে…</string>
+    <string name="room_excellent">চমৎকার</string>
+    <string name="room_very_good">খুব ভালো</string>
+    <string name="room_fair">মোটামুটি</string>
+    <string name="room_weak">দুর্বল</string>
+    <string name="room_dead_zone">ডেড জোন</string>
+    <string name="select_room">রুম নির্বাচন করুন</string>
+    <string name="custom_room_name">কাস্টম রুমের নাম</string>
+    <string name="room_living_room">লিভিং রুম</string>
+    <string name="room_bedroom">বেডরুম</string>
+    <string name="room_kitchen">রান্নাঘর</string>
+    <string name="room_balcony">বারান্দা</string>
+    <string name="room_dining">ডাইনিং</string>
+    <string name="no_room_measurements">এখনও কোনো রুম পরিমাপ করা হয়নি</string>
+    <string name="room_measure_failed">সঠিক সিগন্যাল পাওয়া যায়নি। WiFi সংযোগ ও লোকেশন পারমিশন পরীক্ষা করুন।</string>
+    <string name="clear_all_rooms">সব মুছুন</string>
+    <string name="delete_room">রুম মুছুন</string>
 </resources>

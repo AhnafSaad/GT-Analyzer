@@ -103,6 +103,10 @@ class MainActivity : ComponentActivity() {
                 val dnsResolvers by viewModel.dnsResolvers.collectAsStateWithLifecycle()
                 val nearbyNetworks by viewModel.nearbyNetworks.collectAsStateWithLifecycle()
                 val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
+                val roomMeasurements by viewModel.roomMeasurements.collectAsStateWithLifecycle()
+                val isMeasuringRoom by viewModel.isMeasuringRoom.collectAsStateWithLifecycle()
+                val roomMeasureProgress by viewModel.roomMeasureProgress.collectAsStateWithLifecycle()
+                val roomMeasureError by viewModel.roomMeasureError.collectAsStateWithLifecycle()
                 val speedTestState by viewModel.speedTestState.collectAsStateWithLifecycle()
                 val diagnosticResult by viewModel.diagnosticResult.collectAsStateWithLifecycle()
                 val isDiagnosticLoading by viewModel.isDiagnosticLoading.collectAsStateWithLifecycle()
@@ -263,12 +267,21 @@ class MainActivity : ComponentActivity() {
                                             language = language
                                         )
                                     }
-                                    AppTab.NEARBY -> {
+                                    AppTab.HEATMAP -> {
                                         NearbyNetworksScreen(
                                             networks = nearbyNetworks,
                                             isScanning = isScanning,
                                             language = language,
-                                            onScan = { viewModel.scanNearbyNetworks() }
+                                            onScan = { viewModel.scanNearbyNetworks() },
+                                            roomMeasurements = roomMeasurements,
+                                            isMeasuringRoom = isMeasuringRoom,
+                                            roomMeasureProgress = roomMeasureProgress,
+                                            roomMeasureErrorKey = roomMeasureError,
+                                            onMeasureRoom = { roomName -> viewModel.startRoomMeasurement(roomName) },
+                                            onDeleteRoom = { id -> viewModel.deleteRoomMeasurement(id) },
+                                            onClearRooms = { viewModel.clearRoomMeasurements() },
+                                            onDismissRoomError = { viewModel.clearRoomMeasureError() },
+                                            wifiInfo = wifiInfo
                                         )
                                     }
                                     AppTab.DIAGNOSTIC -> {

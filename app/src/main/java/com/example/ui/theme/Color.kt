@@ -11,6 +11,7 @@ object AppColors {
     val primarySoftBorder = Color(0xFFFFD9BC)
 
     val green = Color(0xFF10B981) // Green (#10B981)
+    val greenDark = Color(0xFF047857)
     val greenSoft = Color(0xFFE7F8EF)
     val greenSoftBorder = Color(0xFFBEEAD1)
 

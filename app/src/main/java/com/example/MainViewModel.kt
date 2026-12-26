@@ -11,6 +11,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.data.ConfigRepository
+import com.example.data.ConnectedWifiReader
 import com.example.data.DiagnosticRepository
 import com.example.data.NetworkUtils
 import com.example.data.SpeedTestManager
@@ -18,6 +19,7 @@ import com.example.localization.AppLanguage
 import com.example.model.*
 import com.example.ui.components.AppTab
 import java.util.Locale
+import java.util.UUID
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -76,6 +78,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isScanning = MutableStateFlow(false)
     val isScanning = _isScanning.asStateFlow()
+
+    // 3b. Heatmap "My Signal" Room Measurements State
+    private val _roomMeasurements = MutableStateFlow(configRepo.loadRoomMeasurements(application))
+    val roomMeasurements = _roomMeasurements.asStateFlow()
+
+    private val _isMeasuringRoom = MutableStateFlow(false)
+    val isMeasuringRoom = _isMeasuringRoom.asStateFlow()
+
+    private val _roomMeasureProgress = MutableStateFlow(0f)
+    val roomMeasureProgress = _roomMeasureProgress.asStateFlow()
+
+    private val _roomMeasureError = MutableStateFlow<String?>(null)
+    val roomMeasureError = _roomMeasureError.asStateFlow()
 
     // 4. Speed Test State
     val speedTestState = speedTestManager.state
@@ -317,6 +332,80 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _nearbyNetworks.value = results
             _isScanning.value = false
         }
+    }
+
+    // --- Heatmap "My Signal" Room Measurement ---
+    fun clearRoomMeasureError() {
+        _roomMeasureError.value = null
+    }
+
+    fun startRoomMeasurement(roomName: String) {
+        val trimmedName = roomName.trim()
+        if (trimmedName.isEmpty() || _isMeasuringRoom.value) return
+
+        val appContext = getApplication<Application>()
+        if (!ConnectedWifiReader.isConnectedToWifi(appContext)) {
+            _roomMeasureError.value = "connectWifiFirst"
+            return
+        }
+
+        viewModelScope.launch {
+            _roomMeasureError.value = null
+            _roomMeasureProgress.value = 0f
+            _isMeasuringRoom.value = true
+            try {
+                val result = ConnectedWifiReader.measureAverageRssi(
+                    context = appContext,
+                    durationMs = 3000L,
+                    intervalMs = 500L,
+                    onProgress = { progress ->
+                        _roomMeasureProgress.value = progress
+                    }
+                )
+
+                if (result == null) {
+                    _roomMeasureError.value = "roomMeasureFailed"
+                    return@launch
+                }
+
+                val (avgDbm, sampleCount) = result
+                val existing = _roomMeasurements.value.firstOrNull {
+                    it.roomName.equals(trimmedName, ignoreCase = true)
+                }
+
+                val newEntry = RoomMeasurement(
+                    id = existing?.id ?: UUID.randomUUID().toString(),
+                    roomName = trimmedName,
+                    rssiDbm = avgDbm,
+                    sampleCount = sampleCount,
+                    timestampMillis = System.currentTimeMillis(),
+                    normX = existing?.normX,
+                    normY = existing?.normY
+                )
+
+                val updated = _roomMeasurements.value
+                    .filterNot { it.roomName.equals(trimmedName, ignoreCase = true) }
+                    .plus(newEntry)
+                    .sortedBy { it.rssiDbm }
+
+                _roomMeasurements.value = updated
+                configRepo.saveRoomMeasurements(appContext, updated)
+            } finally {
+                _isMeasuringRoom.value = false
+                _roomMeasureProgress.value = 0f
+            }
+        }
+    }
+
+    fun deleteRoomMeasurement(id: String) {
+        val updated = _roomMeasurements.value.filterNot { it.id == id }
+        _roomMeasurements.value = updated
+        configRepo.saveRoomMeasurements(getApplication(), updated)
+    }
+
+    fun clearRoomMeasurements() {
+        _roomMeasurements.value = emptyList()
+        configRepo.saveRoomMeasurements(getApplication(), emptyList())
     }
 
     // --- Speed Test ---

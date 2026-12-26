@@ -181,7 +181,106 @@ object Translations {
         "connectWifiFirst" to mapOf(
             AppLanguage.BN to "আগে WiFi-তে সংযুক্ত হন",
             AppLanguage.EN to "Connect to WiFi first"
-        )
+        ),
+        "heatmap" to mapOf(AppLanguage.BN to "হিটম্যাপ", AppLanguage.EN to "Heatmap"),
+        "heatmapTab" to mapOf(AppLanguage.BN to "হিটম্যাপ", AppLanguage.EN to "Heatmap"),
+        "mySignalSubTab" to mapOf(AppLanguage.BN to "আমার সিগন্যাল", AppLanguage.EN to "My Signal"),
+        "neighboursSubTab" to mapOf(AppLanguage.BN to "প্রতিবেশী", AppLanguage.EN to "Neighbours"),
+        "measureRoom" to mapOf(AppLanguage.BN to "এখানে পরিমাপ করুন", AppLanguage.EN to "Measure Here"),
+        "measuring" to mapOf(AppLanguage.BN to "পরিমাপ হচ্ছে...", AppLanguage.EN to "Measuring..."),
+        "roomExcellent" to mapOf(AppLanguage.BN to "চমৎকার", AppLanguage.EN to "Excellent"),
+        "roomVeryGood" to mapOf(AppLanguage.BN to "খুব ভালো", AppLanguage.EN to "Very Good"),
+        "roomFair" to mapOf(AppLanguage.BN to "মোটামুটি", AppLanguage.EN to "Fair"),
+        "roomWeak" to mapOf(AppLanguage.BN to "দুর্বল", AppLanguage.EN to "Weak"),
+        "roomDeadZone" to mapOf(AppLanguage.BN to "ডেড জোন", AppLanguage.EN to "Dead Zone"),
+        "selectRoom" to mapOf(AppLanguage.BN to "রুম নির্বাচন করুন", AppLanguage.EN to "Select Room"),
+        "customRoomName" to mapOf(AppLanguage.BN to "কাস্টম রুমের নাম", AppLanguage.EN to "Custom Room Name"),
+        "roomNamePlaceholder" to mapOf(AppLanguage.BN to "যেমন: লিভিং রুম", AppLanguage.EN to "e.g. Living Room"),
+        "roomLivingRoom" to mapOf(AppLanguage.BN to "লিভিং রুম", AppLanguage.EN to "Living Room"),
+        "roomBedroom" to mapOf(AppLanguage.BN to "বেডরুম", AppLanguage.EN to "Bedroom"),
+        "roomKitchen" to mapOf(AppLanguage.BN to "রান্নাঘর", AppLanguage.EN to "Kitchen"),
+        "roomBalcony" to mapOf(AppLanguage.BN to "বারান্দা", AppLanguage.EN to "Balcony"),
+        "roomDining" to mapOf(AppLanguage.BN to "ডাইনিং", AppLanguage.EN to "Dining"),
+        "noRoomMeasurements" to mapOf(AppLanguage.BN to "এখনও কোনো রুম পরিমাপ করা হয়নি", AppLanguage.EN to "No rooms measured yet"),
+        "noRoomMeasurementsHint" to mapOf(
+            AppLanguage.BN to "একটি রুম বেছে নিন এবং ৩ সেকেন্ডের গড় সিগন্যাল মাপতে 'এখানে পরিমাপ করুন' বাটনে ট্যাপ করুন।",
+            AppLanguage.EN to "Pick a room above and tap Measure Here to record a 3-second average signal."
+        ),
+        "roomMeasureSubtitle" to mapOf(
+            AppLanguage.BN to "দুর্বল সিগন্যালগুলো আগে দেখানো হয়",
+            AppLanguage.EN to "Sorted weakest signal first"
+        ),
+        "roomMeasurePermissionRequired" to mapOf(
+            AppLanguage.BN to "রুমের Wi-Fi সিগন্যাল সঠিকভাবে পড়তে লোকেশন পারমিশন প্রয়োজন।",
+            AppLanguage.EN to "Location permission is required to read Wi-Fi signal strength accurately."
+        ),
+        "roomMeasureFailed" to mapOf(
+            AppLanguage.BN to "সঠিক সিগন্যাল পাওয়া যায়নি। WiFi সংযোগ ও লোকেশন পারমিশন পরীক্ষা করুন।",
+            AppLanguage.EN to "Could not read a valid Wi-Fi signal. Check Wi-Fi connection and location permission."
+        ),
+        "roomSamplesLabel" to mapOf(AppLanguage.BN to "স্যাম্পল", AppLanguage.EN to "samples"),
+        "clearAllRooms" to mapOf(AppLanguage.BN to "সব মুছুন", AppLanguage.EN to "Clear All"),
+        "deleteRoom" to mapOf(AppLanguage.BN to "রুম মুছুন", AppLanguage.EN to "Delete room"),
+        "networksDiscovered" to mapOf(AppLanguage.BN to "টি নেটওয়ার্ক পাওয়া গেছে", AppLanguage.EN to "networks discovered"),
+        "measuredRoomsCount" to mapOf(AppLanguage.BN to "টি রুম পরিমাপ করা হয়েছে", AppLanguage.EN to "rooms measured"),
+        "scanSummaryTitle" to mapOf(AppLanguage.BN to "এই স্ক্যানে যা পাওয়া গেছে", AppLanguage.EN to "WHAT THIS SCAN ALREADY SAW"),
+        "networksAroundYou" to mapOf(AppLanguage.BN to "আপনার আশেপাশে", AppLanguage.EN to "networks around you"),
+        "onYourChannel" to mapOf(AppLanguage.BN to "আপনার চ্যানেলে", AppLanguage.EN to "on your channel"),
+        "airtimeTaken" to mapOf(AppLanguage.BN to "এয়ারটাইম লোড (আনুমানিক)", AppLanguage.EN to "est. airtime load"),
+        "using5Ghz" to mapOf(AppLanguage.BN to "৫ GHz ব্যবহার করছে", AppLanguage.EN to "using 5 GHz"),
+        "yourSignalHere" to mapOf(AppLanguage.BN to "এখানে আপনার সিগন্যাল", AppLanguage.EN to "your signal here"),
+        "currentLink" to mapOf(AppLanguage.BN to "বর্তমান লিঙ্ক স্পিড", AppLanguage.EN to "current link"),
+        "howBigIsThePlace" to mapOf(AppLanguage.BN to "বাসাটির আকার কেমন?", AppLanguage.EN to "How big is the place?"),
+        "dragToTurn" to mapOf(AppLanguage.BN to "ঘোরাতে ড্র্যাগ করুন", AppLanguage.EN to "Drag to turn"),
+        "estimatedBadge" to mapOf(AppLanguage.BN to "আনুমানিক", AppLanguage.EN to "est."),
+        "measuredBadge" to mapOf(AppLanguage.BN to "পরিমাপকৃত", AppLanguage.EN to "measured"),
+        "placeSmallFlat" to mapOf(AppLanguage.BN to "ছোট ফ্ল্যাট", AppLanguage.EN to "Small flat"),
+        "placeSmallFlatSub" to mapOf(AppLanguage.BN to "১–২ রুম", AppLanguage.EN to "1–2 rooms"),
+        "placeMediumFlat" to mapOf(AppLanguage.BN to "মাঝারি ফ্ল্যাট", AppLanguage.EN to "Medium flat"),
+        "placeMediumFlatSub" to mapOf(AppLanguage.BN to "৩ রুম", AppLanguage.EN to "3 rooms"),
+        "placeLargeFlat" to mapOf(AppLanguage.BN to "বড় ফ্ল্যাট", AppLanguage.EN to "Large flat"),
+        "placeLargeFlatSub" to mapOf(AppLanguage.BN to "৪+ রুম", AppLanguage.EN to "4+ rooms"),
+        "placeDuplex" to mapOf(AppLanguage.BN to "ডুপ্লেক্স / বাড়ি", AppLanguage.EN to "Duplex / house"),
+        "placeDuplexSub" to mapOf(AppLanguage.BN to "২+ তলা", AppLanguage.EN to "2+ floors"),
+        "roomBedroom2" to mapOf(AppLanguage.BN to "বেডরুম ২", AppLanguage.EN to "Bedroom 2"),
+        "roomBedroom3" to mapOf(AppLanguage.BN to "বেডরুম ৩", AppLanguage.EN to "Bedroom 3"),
+        "upstairsTag" to mapOf(AppLanguage.BN to "(উপরতলা)", AppLanguage.EN to "(upstairs)"),
+        "verdictAllGood" to mapOf(
+            AppLanguage.BN to "প্রতিটি রুমে ৩–৪ বার পাচ্ছে — একটি রাউটারই যথেষ্ট।",
+            AppLanguage.EN to "Every room gets 3–4 bars — one router is enough here."
+        ),
+        "verdictRoom2Bars" to mapOf(
+            AppLanguage.BN to "২ বার পাচ্ছে — রাউটার থেকে দূরে। মেশ বা শক্তিশালী রাউটার ভালো হবে।",
+            AppLanguage.EN to "gets 2 bars — too far from the router. Mesh or a stronger router fixes it."
+        ),
+        "verdictRoom1Bar" to mapOf(
+            AppLanguage.BN to "১ বার পাচ্ছে — রাউটার থেকে অনেক দূরে। মেশ বা শক্তিশালী রাউটার প্রয়োজন।",
+            AppLanguage.EN to "gets 1 bar — too far from the router. Mesh or a stronger router fixes it."
+        ),
+        "verdictFloorBlocks" to mapOf(
+            AppLanguage.BN to "১ বার পাচ্ছে — মেঝে সিগন্যাল আটকে দিচ্ছে। মেশ বা শক্তিশালী রাউটার প্রয়োজন।",
+            AppLanguage.EN to "gets 1 bar — the floor blocks the signal. Mesh or a stronger router fixes it."
+        ),
+        "measureSelectedRoomTitle" to mapOf(
+            AppLanguage.BN to "রিয়েল সিগন্যাল পরিমাপ করুন",
+            AppLanguage.EN to "Measure Real Room Signal"
+        ),
+        "measureSelectedRoomHint" to mapOf(
+            AppLanguage.BN to "একটি রুম বেছে নিয়ে সেখানে গিয়ে ৩ সেকেন্ডের গড় সিগন্যাল মাপলে ৩D ম্যাপটি রিয়েল ডেটায় আপডেট হবে।",
+            AppLanguage.EN to "Walk to a room, select it below, and record a 3s average to update the 3D map with real data."
+        ),
+        "measureRoomNow" to mapOf(AppLanguage.BN to "এই রুমে মাপুন", AppLanguage.EN to "Measure"),
+        "resetMap" to mapOf(AppLanguage.BN to "রিসেট", AppLanguage.EN to "Reset"),
+        "barWord" to mapOf(AppLanguage.BN to "বার", AppLanguage.EN to "bars"),
+        "notConnectedShort" to mapOf(AppLanguage.BN to "সংযুক্ত নয়", AppLanguage.EN to "Offline"),
+        "moveRouterHint" to mapOf(
+            AppLanguage.BN to "রাউটার ট্যাপ/ড্র্যাগ করে সরান • বাইরে ড্র্যাগে ঘোরান",
+            AppLanguage.EN to "Tap/drag floor to move router • Drag outside to turn"
+        ),
+        "resetRouter" to mapOf(AppLanguage.BN to "রাউটার রিসেট", AppLanguage.EN to "Reset router"),
+        "downstairsTag" to mapOf(AppLanguage.BN to "(নিচতলা)", AppLanguage.EN to "(downstairs)"),
+        "floor1Label" to mapOf(AppLanguage.BN to "নিচতলা", AppLanguage.EN to "1F"),
+        "floor2Label" to mapOf(AppLanguage.BN to "দোতলা", AppLanguage.EN to "2F")
     )
 
     fun tr(key: String, lang: AppLanguage): String {

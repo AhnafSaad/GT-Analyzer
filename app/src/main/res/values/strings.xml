@@ -29,4 +29,27 @@
     <string name="hop_label_latency">Ping Latency</string>
     <string name="hop_label_packet_loss">Packet Loss</string>
     <string name="hop_step_format">%s.</string>
+
+    <!-- Heatmap & My Signal Strings -->
+    <string name="heatmap_tab">Heatmap</string>
+    <string name="my_signal_sub_tab">My Signal</string>
+    <string name="neighbours_sub_tab">Neighbours</string>
+    <string name="measure_room">Measure Here</string>
+    <string name="measuring">Measuring…</string>
+    <string name="room_excellent">Excellent</string>
+    <string name="room_very_good">Very Good</string>
+    <string name="room_fair">Fair</string>
+    <string name="room_weak">Weak</string>
+    <string name="room_dead_zone">Dead Zone</string>
+    <string name="select_room">Select Room</string>
+    <string name="custom_room_name">Custom Room Name</string>
+    <string name="room_living_room">Living Room</string>
+    <string name="room_bedroom">Bedroom</string>
+    <string name="room_kitchen">Kitchen</string>
+    <string name="room_balcony">Balcony</string>
+    <string name="room_dining">Dining</string>
+    <string name="no_room_measurements">No rooms measured yet</string>
+    <string name="room_measure_failed">Could not read a valid Wi-Fi signal. Check Wi-Fi connection and location permission.</string>
+    <string name="clear_all_rooms">Clear All</string>
+    <string name="delete_room">Delete room</string>
 </resources>

@@ -9,9 +9,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -36,7 +36,7 @@ import com.example.ui.theme.AppRadius
 enum class AppTab(val key: String, val icon: ImageVector) {
     DASHBOARD("dashboard", Icons.Default.Bolt),
     DNS("dns", Icons.Default.Dns),
-    NEARBY("nearby", Icons.Default.Wifi),
+    HEATMAP("heatmapTab", Icons.Default.GridOn),
     DIAGNOSTIC("diagnostic", Icons.Default.Hub)
 }
 
@@ -83,6 +83,7 @@ fun FloatingTabBar(
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .background(bgColor)
                         .clickable(

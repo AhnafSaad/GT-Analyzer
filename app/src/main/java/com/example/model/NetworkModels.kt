@@ -70,6 +70,16 @@ data class NearbyWifiNetwork(
     val signalBars: Int // 1 to 4
 )
 
+data class RoomMeasurement(
+    val id: String,
+    val roomName: String,
+    val rssiDbm: Int,
+    val sampleCount: Int,
+    val timestampMillis: Long,
+    val normX: Float? = null, // Reserved for future V2 floor-plan heatmap placement
+    val normY: Float? = null  // Reserved for future V2 floor-plan heatmap placement
+)
+
 data class DiagnosticHop(
     val hop: Int,
     val ip: String,
