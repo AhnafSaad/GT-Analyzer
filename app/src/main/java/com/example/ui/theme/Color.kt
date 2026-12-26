@@ -36,6 +36,10 @@ object AppColors {
     val blue = Color(0xFF2563EB)
     val blueSoft = Color(0xFFEFF6FF)
     val blueSoftBorder = Color(0xFFBFDBFE)
+
+    val purple = Color(0xFF7C3AED)
+    val purpleSoft = Color(0xFFF3E8FF)
+    val purpleSoftBorder = Color(0xFFD8B4FE)
 }
 
 data class StatusPalette(

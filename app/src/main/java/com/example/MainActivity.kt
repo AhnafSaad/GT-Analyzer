@@ -113,6 +113,11 @@ class MainActivity : ComponentActivity() {
                 val diagnosticProgress by viewModel.diagnosticProgress.collectAsStateWithLifecycle()
                 val nodesList by viewModel.nodesList.collectAsStateWithLifecycle()
                 val wifiNotConnected by viewModel.wifiNotConnectedEvent.collectAsStateWithLifecycle()
+                val gameLagPhase by viewModel.gameLagPhase.collectAsStateWithLifecycle()
+                val gameLagLiveStats by viewModel.gameLagLiveStats.collectAsStateWithLifecycle()
+                val gameLagAnalysisStatus by viewModel.gameLagAnalysisStatus.collectAsStateWithLifecycle()
+                val gameLagReport by viewModel.gameLagReport.collectAsStateWithLifecycle()
+                val gameLagLastSavedReport by viewModel.gameLagLastSavedReport.collectAsStateWithLifecycle()
                 val updateDownloadedState by isUpdateDownloaded
 
                 // Automatic Location Permission Popup on App Start
@@ -295,6 +300,22 @@ class MainActivity : ComponentActivity() {
                                             onRunDiagnostic = { mode -> viewModel.runDiagnostic(mode) },
                                             wifiNotConnected = wifiNotConnected,
                                             onResetWifiNotConnected = { viewModel.resetWifiNotConnectedEvent() }
+                                        )
+                                    }
+                                    AppTab.GAME_MODE -> {
+                                        GameLagScreen(
+                                            phase = gameLagPhase,
+                                            liveStats = gameLagLiveStats,
+                                            analysisStatus = gameLagAnalysisStatus,
+                                            report = gameLagReport,
+                                            lastSavedReport = gameLagLastSavedReport,
+                                            language = language,
+                                            onStartMonitoring = { name, host ->
+                                                viewModel.startGameLagMonitoring(name, host)
+                                            },
+                                            onStopMonitoring = { viewModel.stopGameLagMonitoring() },
+                                            onResetToIdle = { viewModel.resetGameLagToIdle() },
+                                            onViewSavedReport = { viewModel.viewLastSavedGameLagReport() }
                                         )
                                     }
                                 }

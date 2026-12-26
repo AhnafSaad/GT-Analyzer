@@ -12,6 +12,9 @@
         android:name="android.permission.NEARBY_WIFI_DEVICES" 
         android:usesPermissionFlags="neverForLocation"
         tools:targetApi="tiramisu" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:allowBackup="true"
@@ -44,6 +47,20 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/filepaths" />
         </provider>
+        <!--
+            Play Console requirement: The "specialUse" foreground service type requires a
+            justification string to be submitted in Play Console's App Content section before
+            this app can be published with this feature active. This does not block local or
+            sideload testing.
+        -->
+        <service
+            android:name=".gamelag.GameLagMonitorService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-initiated background network latency, Wi-Fi RSSI, RAM, and thermal telemetry monitoring during online gameplay to diagnose lag causes and generate a diagnostic report when stopped." />
+        </service>
     </application>
 
 </manifest>

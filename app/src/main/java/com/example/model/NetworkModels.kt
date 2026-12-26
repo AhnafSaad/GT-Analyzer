@@ -55,6 +55,9 @@ data class DnsResolver(
     val id: String,
     val name: String,
     val url: String,
+    val logoUrl: String = "",
+    val fallbackDohUrl: String = "",
+    val fallbackIp: String = "",
     val pingMs: Double = 0.0,
     val status: String = "green",
     val recentPings: List<Double> = emptyList()

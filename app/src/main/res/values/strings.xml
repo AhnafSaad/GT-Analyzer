@@ -52,4 +52,11 @@
     <string name="room_measure_failed">Could not read a valid Wi-Fi signal. Check Wi-Fi connection and location permission.</string>
     <string name="clear_all_rooms">Clear All</string>
     <string name="delete_room">Delete room</string>
+
+    <!-- Game Mode Strings -->
+    <string name="game_mode_tab">Game Mode</string>
+    <string name="game_lag_channel_name">Game Lag Monitor</string>
+    <string name="game_lag_channel_desc">Shows live router and game latency while monitoring in background.</string>
+    <string name="game_lag_notif_title">Game Mode Monitoring</string>
+    <string name="game_lag_stop_action">Stop &amp; Report</string>
 </resources>

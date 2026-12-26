@@ -53,4 +53,11 @@
     <string name="room_measure_failed">সঠিক সিগন্যাল পাওয়া যায়নি। WiFi সংযোগ ও লোকেশন পারমিশন পরীক্ষা করুন।</string>
     <string name="clear_all_rooms">সব মুছুন</string>
     <string name="delete_room">রুম মুছুন</string>
+
+    <!-- Game Mode Strings -->
+    <string name="game_mode_tab">গেম মোড</string>
+    <string name="game_lag_channel_name">গেম ল্যাগ মনিটর</string>
+    <string name="game_lag_channel_desc">ব্যাকগ্রাউন্ডে রাউটার ও গেম লেটেন্সি মনিটরিং স্ট্যাটাস দেখায়।</string>
+    <string name="game_lag_notif_title">গেম মোড মনিটরিং চলছে</string>
+    <string name="game_lag_stop_action">থামান ও রিপোর্ট</string>
 </resources>

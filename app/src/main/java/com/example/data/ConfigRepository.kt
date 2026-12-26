@@ -152,48 +152,281 @@ class ConfigRepository {
         } catch (_: Exception) { }
     }
 
+    fun saveGameLagReport(context: Context, report: com.example.gamelag.GameLagReport) {
+        saveReportInternal(context, KEY_GAME_LAG_REPORT, report)
+    }
+
+    fun loadGameLagReport(context: Context): com.example.gamelag.GameLagReport? {
+        return loadReportInternal(context, KEY_GAME_LAG_REPORT)
+    }
+
+    fun saveGameLagCheckpoint(context: Context, report: com.example.gamelag.GameLagReport) {
+        saveReportInternal(context, KEY_GAME_LAG_CHECKPOINT, report.copy(isCheckpoint = true))
+    }
+
+    fun loadGameLagCheckpoint(context: Context): com.example.gamelag.GameLagReport? {
+        return loadReportInternal(context, KEY_GAME_LAG_CHECKPOINT)
+    }
+
+    fun clearGameLagCheckpoint(context: Context) {
+        try {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().remove(KEY_GAME_LAG_CHECKPOINT).apply()
+        } catch (_: Exception) { }
+    }
+
+    private fun saveReportInternal(context: Context, key: String, report: com.example.gamelag.GameLagReport) {
+        try {
+            val obj = JSONObject().apply {
+                put("id", report.id)
+                put("createdAtMs", report.createdAtMs)
+                put("durationSeconds", report.durationSeconds)
+                put("sampleCount", report.sampleCount)
+                put("targetName", report.targetName)
+                put("targetHost", report.targetHost)
+                put("gatewayIp", report.gatewayIp)
+                put("routerStats", linkStatsToJson(report.routerStats))
+                put("gameStats", linkStatsToJson(report.gameStats))
+                put("pearsonR", report.pearsonR)
+                put("coSpikeRatioPct", report.coSpikeRatioPct)
+                put("peakRamPct", report.peakRamPct.toDouble())
+                put("lowMemoryHits", report.lowMemoryHits)
+                put("peakTempC", report.peakTempC.toDouble())
+                put("maxThermalStatus", report.maxThermalStatus)
+                put("isTcpFallback", report.isTcpFallback)
+                put("tracerouteRan", report.tracerouteRan)
+                put("controlCheckAvgMs", report.controlCheckAvgMs)
+                put("controlCheckLossPct", report.controlCheckLossPct)
+                put("cgnatDetected", report.cgnatDetected)
+                put("verdict", report.verdict.name)
+                put("isCheckpoint", report.isCheckpoint)
+                put("chartGateway60", JSONArray().apply { report.chartGateway60.forEach { put(it) } })
+                put("chartGame60", JSONArray().apply { report.chartGame60.forEach { put(it) } })
+                val hop = report.bottleneckHop
+                if (hop != null) {
+                    put("bottleneckHop", JSONObject().apply {
+                        put("ttl", hop.ttl)
+                        put("ip", hop.ip)
+                        put("rttMs", hop.rttMs)
+                        put("baselineMs", hop.baselineMs)
+                        put("deltaMs", hop.deltaMs)
+                        put("isCgnat", hop.isCgnat)
+                        put("note", hop.note)
+                    })
+                } else {
+                    put("bottleneckHop", JSONObject.NULL)
+                }
+            }
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().putString(key, obj.toString()).apply()
+        } catch (_: Exception) { }
+    }
+
+    private fun loadReportInternal(context: Context, key: String): com.example.gamelag.GameLagReport? {
+        return try {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(key, null) ?: return null
+            val obj = JSONObject(raw)
+            val hopObj = if (obj.has("bottleneckHop") && !obj.isNull("bottleneckHop")) {
+                obj.optJSONObject("bottleneckHop")
+            } else {
+                null
+            }
+            val hop = hopObj?.let {
+                com.example.gamelag.BottleneckHopInfo(
+                    ttl = it.optInt("ttl", 0),
+                    ip = it.optString("ip", "Unknown"),
+                    rttMs = it.optDouble("rttMs", 0.0),
+                    baselineMs = it.optDouble("baselineMs", 0.0),
+                    deltaMs = it.optDouble("deltaMs", 0.0),
+                    isCgnat = it.optBoolean("isCgnat", false),
+                    note = it.optString("note", "")
+                )
+            }
+            val verdictName = obj.optString("verdict", com.example.gamelag.GameLagVerdict.HEALTHY.name)
+            val verdict = try {
+                com.example.gamelag.GameLagVerdict.valueOf(verdictName)
+            } catch (_: Exception) {
+                com.example.gamelag.GameLagVerdict.HEALTHY
+            }
+            com.example.gamelag.GameLagReport(
+                id = obj.optString("id", ""),
+                createdAtMs = obj.optLong("createdAtMs", 0L),
+                durationSeconds = obj.optLong("durationSeconds", 0L),
+                sampleCount = obj.optInt("sampleCount", 0),
+                targetName = obj.optString("targetName", "Game Server"),
+                targetHost = obj.optString("targetHost", "1.1.1.1"),
+                gatewayIp = obj.optString("gatewayIp", "192.168.0.1"),
+                routerStats = jsonToLinkStats(obj.optJSONObject("routerStats")),
+                gameStats = jsonToLinkStats(obj.optJSONObject("gameStats")),
+                pearsonR = obj.optDouble("pearsonR", 0.0),
+                coSpikeRatioPct = obj.optDouble("coSpikeRatioPct", 0.0),
+                peakRamPct = obj.optDouble("peakRamPct", 0.0).toFloat(),
+                lowMemoryHits = obj.optInt("lowMemoryHits", 0),
+                peakTempC = obj.optDouble("peakTempC", 0.0).toFloat(),
+                maxThermalStatus = obj.optInt("maxThermalStatus", 0),
+                isTcpFallback = obj.optBoolean("isTcpFallback", false),
+                tracerouteRan = obj.optBoolean("tracerouteRan", false),
+                controlCheckAvgMs = obj.optDouble("controlCheckAvgMs", 0.0),
+                controlCheckLossPct = obj.optDouble("controlCheckLossPct", 0.0),
+                bottleneckHop = hop,
+                cgnatDetected = obj.optBoolean("cgnatDetected", false),
+                verdict = verdict,
+                chartGateway60 = jsonArrayToDoubles(obj.optJSONArray("chartGateway60")),
+                chartGame60 = jsonArrayToDoubles(obj.optJSONArray("chartGame60")),
+                isCheckpoint = obj.optBoolean("isCheckpoint", false)
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun linkStatsToJson(s: com.example.gamelag.LinkMetricsSummary): JSONObject {
+        return JSONObject().apply {
+            put("avgMs", s.avgMs)
+            put("p95Ms", s.p95Ms)
+            put("maxMs", s.maxMs)
+            put("lossPct", s.lossPct)
+            put("madJitterMs", s.madJitterMs)
+            put("rfc3550JitterMs", s.rfc3550JitterMs)
+            put("sampleCount", s.sampleCount)
+            put("lossCount", s.lossCount)
+        }
+    }
+
+    private fun jsonToLinkStats(obj: JSONObject?): com.example.gamelag.LinkMetricsSummary {
+        if (obj == null) return com.example.gamelag.LinkMetricsSummary()
+        return com.example.gamelag.LinkMetricsSummary(
+            avgMs = obj.optDouble("avgMs", 0.0),
+            p95Ms = obj.optDouble("p95Ms", 0.0),
+            maxMs = obj.optDouble("maxMs", 0.0),
+            lossPct = obj.optDouble("lossPct", 0.0),
+            madJitterMs = obj.optDouble("madJitterMs", 0.0),
+            rfc3550JitterMs = obj.optDouble("rfc3550JitterMs", 0.0),
+            sampleCount = obj.optInt("sampleCount", 0),
+            lossCount = obj.optInt("lossCount", 0)
+        )
+    }
+
+    private fun jsonArrayToDoubles(arr: JSONArray?): List<Double> {
+        if (arr == null) return emptyList()
+        val list = ArrayList<Double>(arr.length())
+        for (i in 0 until arr.length()) {
+            list.add(arr.optDouble(i, 0.0))
+        }
+        return list
+    }
+
     companion object {
         private const val PREFS_NAME = "gt_wifi_analyzer_prefs"
         private const val KEY_ROOM_MEASUREMENTS = "room_measurements_json"
+        private const val KEY_GAME_LAG_REPORT = "game_lag_last_report_json"
+        private const val KEY_GAME_LAG_CHECKPOINT = "game_lag_checkpoint_json"
 
         fun defaultGameServers(): List<GameServer> = listOf(
             GameServer(
                 id = "pubg",
-                name = "PUBG Mobile Asia",
-                hosts = listOf("asia.pubg.com", "pubgmobile.com", "1.1.1.1")
+                name = "PUBG Mobile Asia (SG/HK)",
+                hosts = listOf("cvm.ap-singapore.tencentcloudapi.com", "cvm.ap-hongkong.tencentcloudapi.com", "1.1.1.1")
             ),
             GameServer(
                 id = "freefire",
-                name = "Free Fire SG",
-                hosts = listOf("sg.freefiremobile.com", "freefire.com", "8.8.8.8")
+                name = "Free Fire BD (SG/IN)",
+                hosts = listOf("ec2.ap-southeast-1.amazonaws.com", "cvm.ap-mumbai.tencentcloudapi.com", "8.8.8.8")
+            ),
+            GameServer(
+                id = "efootball",
+                name = "eFootball Mobile (CCU/BOM/HYD/SG)",
+                hosts = listOf(
+                    "alliancebroadband.co.in",
+                    "ec2.ap-south-1.amazonaws.com",
+                    "ec2.ap-south-2.amazonaws.com",
+                    "lg.nixi.in",
+                    "dynamodb.ap-southeast-1.amazonaws.com"
+                )
             ),
             GameServer(
                 id = "valorant",
                 name = "Valorant Mumbai",
-                hosts = listOf("ap-south-1.amazonaws.com", "mumbai.valve.net", "1.0.0.1")
+                hosts = listOf("dynamodb.ap-south-1.amazonaws.com", "ec2.ap-south-1.amazonaws.com", "1.0.0.1")
             ),
             GameServer(
                 id = "mlbb",
                 name = "Mobile Legends SEA",
-                hosts = listOf("sea.mobilelegends.com", "8.8.4.4", "1.1.1.1")
-            ),
-            GameServer(
-                id = "genshin",
-                name = "Genshin Impact Asia",
-                hosts = listOf("genshin.hoyoverse.com", "1.0.0.1", "8.8.8.8")
+                hosts = listOf("s3.ap-southeast-1.amazonaws.com", "8.8.4.4", "1.1.1.1")
             ),
             GameServer(
                 id = "codm",
-                name = "Call of Duty Mobile",
-                hosts = listOf("codm.activision.com", "208.67.222.222", "8.8.8.8")
+                name = "Call of Duty Mobile (SG)",
+                hosts = listOf("s3.ap-southeast-1.amazonaws.com", "ec2.ap-southeast-1.amazonaws.com", "8.8.8.8")
             )
         )
 
         fun defaultDnsResolvers(): List<DnsResolver> = listOf(
-            DnsResolver("google", "Google DNS", "https://dns.google/resolve"),
-            DnsResolver("cloudflare", "Cloudflare DNS", "https://cloudflare-dns.com/dns-query"),
-            DnsResolver("quad9", "Quad9 DNS", "https://dns.quad9.net/dns-query"),
-            DnsResolver("adguard", "AdGuard DNS", "https://dns.adguard-dns.com/dns-query")
+            DnsResolver(
+                id = "google",
+                name = "Google DNS",
+                url = "https://dns.google/resolve",
+                logoUrl = "https://www.google.com/s2/favicons?sz=128&domain=google.com",
+                fallbackDohUrl = "https://8.8.8.8/resolve",
+                fallbackIp = "8.8.8.8"
+            ),
+            DnsResolver(
+                id = "cloudflare",
+                name = "Cloudflare DNS",
+                url = "https://cloudflare-dns.com/dns-query",
+                logoUrl = "https://www.google.com/s2/favicons?sz=128&domain=cloudflare.com",
+                fallbackDohUrl = "https://1.1.1.1/dns-query",
+                fallbackIp = "1.1.1.1"
+            ),
+            DnsResolver(
+                id = "quad9",
+                name = "Quad9 DNS",
+                url = "https://dns.quad9.net/dns-query",
+                logoUrl = "https://www.google.com/s2/favicons?sz=128&domain=quad9.net",
+                fallbackDohUrl = "https://9.9.9.9/dns-query",
+                fallbackIp = "9.9.9.9"
+            ),
+            DnsResolver(
+                id = "adguard",
+                name = "AdGuard DNS",
+                url = "https://dns.adguard-dns.com/dns-query",
+                logoUrl = "https://www.google.com/s2/favicons?sz=128&domain=adguard-dns.com",
+                fallbackDohUrl = "https://94.140.14.14/dns-query",
+                fallbackIp = "94.140.14.14"
+            ),
+            DnsResolver(
+                id = "opendns",
+                name = "OpenDNS",
+                url = "https://doh.opendns.com/dns-query",
+                logoUrl = "https://www.google.com/s2/favicons?sz=128&domain=opendns.com",
+                fallbackDohUrl = "https://208.67.222.222/dns-query",
+                fallbackIp = "208.67.222.222"
+            ),
+            DnsResolver(
+                id = "controld",
+                name = "Control D",
+                url = "https://freedns.controld.com/p0",
+                logoUrl = "https://www.google.com/s2/favicons?sz=128&domain=controld.com",
+                fallbackDohUrl = "",
+                fallbackIp = "76.76.2.0"
+            ),
+            DnsResolver(
+                id = "cleanbrowsing",
+                name = "CleanBrowsing",
+                url = "https://doh.cleanbrowsing.org/doh/security-filter/",
+                logoUrl = "https://www.google.com/s2/favicons?sz=128&domain=cleanbrowsing.org",
+                fallbackDohUrl = "",
+                fallbackIp = "185.228.168.9"
+            ),
+            DnsResolver(
+                id = "alidns",
+                name = "AliDNS",
+                url = "https://dns.alidns.com/resolve",
+                logoUrl = "https://www.google.com/s2/favicons?sz=128&domain=alidns.com",
+                fallbackDohUrl = "https://223.5.5.5/resolve",
+                fallbackIp = "223.5.5.5"
+            )
         )
 
         val TEST_DOMAINS = listOf("google.com", "cloudflare.com", "wikipedia.org", "github.com")

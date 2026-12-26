@@ -33,10 +33,16 @@ fun LiveLineChart(
     unit: String = "ms",
     lineColor: Color = AppColors.primary,
     gradientStartColor: Color = AppColors.primarySoft,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    secondaryData: List<Double> = emptyList(),
+    secondaryLineColor: Color = AppColors.blue,
+    primaryLabel: String = "",
+    secondaryLabel: String = ""
 ) {
     val cleanData = if (data.isEmpty()) listOf(0.0, 0.0) else data
-    val isDbm = unit.contains("dBm", ignoreCase = true) || cleanData.any { it < 0 }
+    val hasSecondary = secondaryData.size >= 2
+    val cleanSecondary = if (hasSecondary) secondaryData else emptyList()
+    val isDbm = !hasSecondary && (unit.contains("dBm", ignoreCase = true) || cleanData.any { it < 0 })
 
     // Dynamic color resolution based on real-time dBm threshold rules
     val dynamicDbmColor = if (isDbm) {
@@ -58,10 +64,15 @@ fun LiveLineChart(
         label = "chartColorAnimation"
     )
 
-    val minVal = if (isDbm) -100.0 else (cleanData.minOrNull() ?: 0.0)
-    val maxVal = if (isDbm) -30.0 else (cleanData.maxOrNull() ?: 100.0).coerceAtLeast(minVal + 10.0)
-    val avgVal = cleanData.average()
-    val displayMax = cleanData.maxOrNull() ?: 0.0
+    val combinedValid = if (hasSecondary) {
+        (cleanData + cleanSecondary).filter { it >= 0.0 }.ifEmpty { listOf(0.0) }
+    } else {
+        cleanData
+    }
+    val minVal = if (isDbm) -100.0 else (combinedValid.minOrNull() ?: 0.0)
+    val maxVal = if (isDbm) -30.0 else (combinedValid.maxOrNull() ?: 100.0).coerceAtLeast(minVal + 10.0)
+    val avgVal = cleanData.filter { it >= 0.0 }.ifEmpty { listOf(0.0) }.average()
+    val displayMax = cleanData.filter { it >= 0.0 }.maxOrNull() ?: 0.0
 
     Column(
         modifier = modifier
@@ -82,19 +93,65 @@ fun LiveLineChart(
                 fontWeight = FontWeight.Bold,
                 color = AppColors.ink
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Avg: ${"%.1f".format(avgVal)} $unit",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = AppColors.inkSoft
-                )
-                Text(
-                    text = "Max: ${"%.1f".format(displayMax)} $unit",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = AppColors.inkMuted
-                )
+            if (hasSecondary && (primaryLabel.isNotBlank() || secondaryLabel.isNotBlank())) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (secondaryLabel.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(secondaryLineColor)
+                            )
+                            Text(
+                                text = secondaryLabel,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AppColors.inkSoft
+                            )
+                        }
+                    }
+                    if (primaryLabel.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(animatedLineColor)
+                            )
+                            Text(
+                                text = primaryLabel,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AppColors.inkSoft
+                            )
+                        }
+                    }
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Avg: ${"%.1f".format(avgVal)} $unit",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppColors.inkSoft
+                    )
+                    Text(
+                        text = "Max: ${"%.1f".format(displayMax)} $unit",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppColors.inkMuted
+                    )
+                }
             }
         }
 
@@ -103,32 +160,56 @@ fun LiveLineChart(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(85.dp)
+                .height(if (hasSecondary) 108.dp else 85.dp)
         ) {
             val width = size.width
             val height = size.height
-            val pointsCount = cleanData.size
-            if (pointsCount < 2) return@Canvas
+            val padY = 5.dp.toPx()
+            val usableH = height - padY * 2f
+            val valRange = (maxVal - minVal).toFloat().coerceAtLeast(1f)
 
-            val stepX = width / (pointsCount - 1).toFloat()
+            fun mapPoints(series: List<Double>): List<Offset> {
+                val count = series.size
+                if (count < 2) return emptyList()
+                val stepX = width / (count - 1).toFloat()
+                return series.mapIndexed { idx, v ->
+                    val clamped = if (v < 0.0 && !isDbm) maxVal else v
+                    val normalized = if (isDbm) {
+                        val clampedDbm = clamped.toFloat().coerceIn(-100f, -30f)
+                        ((clampedDbm - (-100f)) / (-30f - (-100f))).coerceIn(0f, 1f)
+                    } else {
+                        ((clamped.toFloat() - minVal.toFloat()) / valRange).coerceIn(0f, 1f)
+                    }
+                    Offset(idx * stepX, height - (normalized * usableH) - padY)
+                }
+            }
+
+            if (hasSecondary) {
+                val secPoints = mapPoints(cleanSecondary)
+                if (secPoints.size >= 2) {
+                    val secPath = Path().apply {
+                        moveTo(secPoints.first().x, secPoints.first().y)
+                        for (i in 1 until secPoints.size) {
+                            val p0 = secPoints[i - 1]
+                            val p1 = secPoints[i]
+                            val controlX = (p0.x + p1.x) / 2f
+                            cubicTo(controlX, p0.y, controlX, p1.y, p1.x, p1.y)
+                        }
+                    }
+                    drawPath(
+                        path = secPath,
+                        color = secondaryLineColor.copy(alpha = 0.85f),
+                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                }
+            }
+
+            val points = mapPoints(cleanData)
+            if (points.size < 2) return@Canvas
 
             val linePath = Path()
             val fillPath = Path()
 
-            val points = cleanData.mapIndexed { idx, v ->
-                val x = idx * stepX
-                val normalized = if (isDbm) {
-                    val clampedDbm = v.toFloat().coerceIn(-100f, -30f)
-                    ((clampedDbm - (-100f)) / (-30f - (-100f))).coerceIn(0f, 1f)
-                } else {
-                    val valRange = (maxVal - minVal).toFloat().coerceAtLeast(1f)
-                    ((v.toFloat() - minVal.toFloat()) / valRange).coerceIn(0f, 1f)
-                }
-                val y = height - (normalized * (height - 10.dp.toPx())) - 5.dp.toPx()
-                Offset(x, y)
-            }
-
-            // Build curved path
             linePath.moveTo(points.first().x, points.first().y)
             fillPath.moveTo(points.first().x, height)
             fillPath.lineTo(points.first().x, points.first().y)
@@ -144,18 +225,18 @@ fun LiveLineChart(
             fillPath.lineTo(points.last().x, height)
             fillPath.close()
 
-            // Fill gradient below line
+            // Fill gradient below primary line
             drawPath(
                 path = fillPath,
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        animatedLineColor.copy(alpha = 0.28f),
+                        animatedLineColor.copy(alpha = 0.24f),
                         animatedLineColor.copy(alpha = 0.02f)
                     )
                 )
             )
 
-            // Draw line
+            // Draw primary line
             drawPath(
                 path = linePath,
                 color = animatedLineColor,

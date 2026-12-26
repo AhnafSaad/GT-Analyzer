@@ -762,7 +762,7 @@ private fun RoomMeasureActionCard(
             text = if (isMeasuring) {
                 Translations.tr("measuring", language)
             } else {
-                "${Translations.tr("measureRoomNow", language)}: $selectedRoomName (${selectedRoom.signalBars} ${Translations.tr("barWord", language)})"
+                "${Translations.tr("measureRoomNow", language)}: $selectedRoomName"
             },
             onClick = onMeasure,
             isLoading = isMeasuring,

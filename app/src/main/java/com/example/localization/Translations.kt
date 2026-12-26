@@ -280,7 +280,73 @@ object Translations {
         "resetRouter" to mapOf(AppLanguage.BN to "রাউটার রিসেট", AppLanguage.EN to "Reset router"),
         "downstairsTag" to mapOf(AppLanguage.BN to "(নিচতলা)", AppLanguage.EN to "(downstairs)"),
         "floor1Label" to mapOf(AppLanguage.BN to "নিচতলা", AppLanguage.EN to "1F"),
-        "floor2Label" to mapOf(AppLanguage.BN to "দোতলা", AppLanguage.EN to "2F")
+        "floor2Label" to mapOf(AppLanguage.BN to "দোতলা", AppLanguage.EN to "2F"),
+        "gameModeTab" to mapOf(AppLanguage.BN to "গেম মোড", AppLanguage.EN to "Game Mode"),
+        "gameModeTitle" to mapOf(AppLanguage.BN to "গেম মোড ল্যাগ মনিটর", AppLanguage.EN to "Game Mode Lag Monitor"),
+        "gameModeSubtitle" to mapOf(
+            AppLanguage.BN to "ব্যাকগ্রাউন্ডে রাউটার, গেম পিং, RAM ও তাপমাত্রা ট্র্যাক করে অটো রিপোর্ট তৈরি করুন",
+            AppLanguage.EN to "Track router, game ping, RAM & heat in background with auto diagnosis on stop"
+        ),
+        "selectGameTarget" to mapOf(AppLanguage.BN to "গেম সার্ভার নির্বাচন করুন", AppLanguage.EN to "Select Game Server"),
+        "customHostLabel" to mapOf(AppLanguage.BN to "কাস্টম হোস্ট / IP", AppLanguage.EN to "Custom Host / IP"),
+        "customHostHint" to mapOf(AppLanguage.BN to "যেমন: 8.8.8.8 বা asia.game.com", AppLanguage.EN to "e.g. 8.8.8.8 or asia.game.com"),
+        "startMonitoring" to mapOf(AppLanguage.BN to "মনিটরিং শুরু করুন", AppLanguage.EN to "Start Monitoring"),
+        "stopAndReport" to mapOf(AppLanguage.BN to "থামান ও রিপোর্ট তৈরি করুন", AppLanguage.EN to "Stop & Generate Report"),
+        "minimizeAndPlayHint" to mapOf(
+            AppLanguage.BN to "অ্যাপটি মিনিমাইজ করে আপনার গেম খেলুন — ব্যাকগ্রাউন্ডে ডেটা সংগ্রহ চলছে",
+            AppLanguage.EN to "Minimize app & play your game — recording telemetry in background"
+        ),
+        "analyzingTitle" to mapOf(AppLanguage.BN to "সেশন বিশ্লেষণ করা হচ্ছে…", AppLanguage.EN to "Analyzing session…"),
+        "analyzingDesc" to mapOf(
+            AppLanguage.BN to "রাউটার বনাম গেম স্পাইক, কোরিলেশন ও রুট যাচাই করা হচ্ছে",
+            AppLanguage.EN to "Checking spike correlation, jitter, thermal stats & conditional route hops"
+        ),
+        "lastSavedReport" to mapOf(AppLanguage.BN to "সর্বশেষ সেভ করা রিপোর্ট", AppLanguage.EN to "Last Saved Report"),
+        "viewReport" to mapOf(AppLanguage.BN to "দেখুন", AppLanguage.EN to "View"),
+        "routerMetricLabel" to mapOf(AppLanguage.BN to "রাউটার", AppLanguage.EN to "Router"),
+        "gameMetricLabel" to mapOf(AppLanguage.BN to "গেম পিং", AppLanguage.EN to "Game Ping"),
+        "ramMetricLabel" to mapOf(AppLanguage.BN to "RAM", AppLanguage.EN to "RAM"),
+        "tempMetricLabel" to mapOf(AppLanguage.BN to "তাপমাত্রা", AppLanguage.EN to "Temp"),
+        "batteryBannerTitle" to mapOf(
+            AppLanguage.BN to "ব্যাকগ্রাউন্ড প্রোটেকশন চালু করুন",
+            AppLanguage.EN to "Keep monitoring alive in background"
+        ),
+        "batteryBannerAction" to mapOf(AppLanguage.BN to "সেটিংস", AppLanguage.EN to "Open Settings"),
+        "shareIspReport" to mapOf(AppLanguage.BN to "ISP রিপোর্ট শেয়ার করুন", AppLanguage.EN to "Share / Copy ISP Report"),
+        "startNewCheck" to mapOf(AppLanguage.BN to "নতুন চেক শুরু করুন", AppLanguage.EN to "Start New Check"),
+        "bottleneckHopTitle" to mapOf(AppLanguage.BN to "বটলনেক হপ পাওয়া গেছে", AppLanguage.EN to "Bottleneck Hop Detected"),
+        "cgnatInfoLabel" to mapOf(AppLanguage.BN to "CGNAT (100.64.0.0/10) — তথ্যমূলক", AppLanguage.EN to "CGNAT (100.64.0.0/10) — informational"),
+        "tcpFallbackBadge" to mapOf(AppLanguage.BN to "TCP :443 ফলব্যাক", AppLanguage.EN to "TCP :443 fallback"),
+        "verdictHealthyTitle" to mapOf(AppLanguage.BN to "সব কিছু স্বাভাবিক", AppLanguage.EN to "Connection & Device Healthy"),
+        "verdictRouterTitle" to mapOf(AppLanguage.BN to "রাউটার / Wi-Fi সমস্যা", AppLanguage.EN to "Router / Wi-Fi Issue"),
+        "verdictIspTitle" to mapOf(AppLanguage.BN to "ISP আপস্ট্রিম সমস্যা", AppLanguage.EN to "ISP Upstream Issue"),
+        "verdictGameServerTitle" to mapOf(AppLanguage.BN to "গেম সার্ভার সমস্যা", AppLanguage.EN to "Game Server Issue"),
+        "verdictPhoneTitle" to mapOf(AppLanguage.BN to "ফোন গরম / RAM চাপ", AppLanguage.EN to "Phone Thermal / RAM Issue"),
+        "verdictMultiTitle" to mapOf(AppLanguage.BN to "একাধিক সমস্যা শনাক্ত", AppLanguage.EN to "Multiple Causes Detected"),
+        "tipHealthy" to mapOf(
+            AppLanguage.BN to "কোনো বড় ল্যাগ বা থার্মাল থ্রটলিং পাওয়া যায়নি।",
+            AppLanguage.EN to "No significant spikes, packet loss, or device throttling detected."
+        ),
+        "tipRouter" to mapOf(
+            AppLanguage.BN to "রাউটারের কাছে আসুন, ৫ GHz ব্যবহার করুন বা রাউটার রিস্টার্ট করুন।",
+            AppLanguage.EN to "Move closer to the router, switch to 5 GHz, or reboot your router."
+        ),
+        "tipIsp" to mapOf(
+            AppLanguage.BN to "আপনার ISP-কে নিচের শেয়ারেবল রিপোর্ট ও বটলনেক হপটি পাঠান।",
+            AppLanguage.EN to "Share this report and bottleneck hop with your ISP for routing checks."
+        ),
+        "tipGameServer" to mapOf(
+            AppLanguage.BN to "ইন্টারনেট ভালো আছে — গেমের রিজিয়ন বদলান বা সার্ভার স্ট্যাটাস দেখুন।",
+            AppLanguage.EN to "Your ISP looks clean — try another game server region or wait out server load."
+        ),
+        "tipPhone" to mapOf(
+            AppLanguage.BN to "ব্যাকগ্রাউন্ড অ্যাপ বন্ধ করুন, ফোনের কেস খুলুন বা গ্রাফিক্স কমান।",
+            AppLanguage.EN to "Close background apps, remove phone case, or lower graphics to reduce heat."
+        ),
+        "tipMulti" to mapOf(
+            AppLanguage.BN to "নেটওয়ার্ক ও ফোনের তাপ/RAM দুটোতেই চাপ রয়েছে — দুটোই ঠিক করুন।",
+            AppLanguage.EN to "Both network instability and phone heat/RAM pressure were detected."
+        )
     )
 
     fun tr(key: String, lang: AppLanguage): String {

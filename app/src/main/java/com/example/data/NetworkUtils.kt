@@ -31,8 +31,10 @@ object NetworkUtils {
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(3, TimeUnit.SECONDS)
-            .readTimeout(4, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .build()
     }
 
@@ -631,27 +633,90 @@ object NetworkUtils {
         return@withContext -1.0
     }
 
-    suspend fun queryDohLatency(resolverUrl: String, domain: String): Double = withContext(Dispatchers.IO) {
-        val start = System.nanoTime()
-        try {
-            val fullUrl = if (resolverUrl.contains("?")) {
-                "$resolverUrl&name=$domain&type=A"
-            } else {
-                "$resolverUrl?name=$domain&type=A"
-            }
-            val request = Request.Builder()
-                .url(fullUrl)
-                .addHeader("Accept", "application/dns-json")
-                .build()
+    suspend fun queryDohWithFallback(
+        resolverUrl: String,
+        fallbackDohUrl: String,
+        fallbackIp: String,
+        domain: String
+    ): Double = withContext(Dispatchers.IO) {
+        val primary = queryDohLatency(resolverUrl, domain)
+        if (primary > 0.0) return@withContext primary
 
+        if (fallbackDohUrl.isNotBlank()) {
+            val secondary = queryDohLatency(fallbackDohUrl, domain)
+            if (secondary > 0.0) return@withContext secondary
+        }
+
+        if (fallbackIp.isNotBlank()) {
+            val tcpMs = pingHost(fallbackIp, port = 53, timeoutMs = 2500)
+            if (tcpMs > 0.0) return@withContext tcpMs
+        }
+
+        return@withContext -1.0
+    }
+
+    suspend fun queryDohLatency(resolverUrl: String, domain: String): Double = withContext(Dispatchers.IO) {
+        val useJsonApi = resolverUrl.contains("/resolve") ||
+            resolverUrl.contains("cloudflare-dns.com") ||
+            resolverUrl.contains("1.1.1.1")
+        try {
+            val request = if (useJsonApi) {
+                val fullUrl = if (resolverUrl.contains("?")) {
+                    "$resolverUrl&name=$domain&type=A"
+                } else {
+                    "$resolverUrl?name=$domain&type=A"
+                }
+                Request.Builder()
+                    .url(fullUrl)
+                    .addHeader("Accept", "application/dns-json")
+                    .addHeader("User-Agent", "YTWifiAnalyzer/1.0")
+                    .build()
+            } else {
+                val wireBytes = buildDnsAQueryWire(domain)
+                val encoded = android.util.Base64.encodeToString(
+                    wireBytes,
+                    android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
+                )
+                val fullUrl = if (resolverUrl.contains("?")) {
+                    "$resolverUrl&dns=$encoded"
+                } else {
+                    "$resolverUrl?dns=$encoded"
+                }
+                Request.Builder()
+                    .url(fullUrl)
+                    .addHeader("Accept", "application/dns-message")
+                    .addHeader("User-Agent", "YTWifiAnalyzer/1.0")
+                    .build()
+            }
+
+            val start = System.nanoTime()
             httpClient.newCall(request).execute().use { response ->
                 val elapsed = (System.nanoTime() - start) / 1_000_000.0
                 if (response.isSuccessful) {
+                    response.body?.close()
                     return@withContext elapsed
+                } else {
+                    android.util.Log.w("NetworkUtils", "DoH $resolverUrl HTTP ${response.code}")
                 }
             }
-        } catch (_: Exception) { }
+        } catch (e: Exception) {
+            android.util.Log.w("NetworkUtils", "DoH $resolverUrl failed: ${e.message}")
+        }
         return@withContext -1.0
+    }
+
+    private fun buildDnsAQueryWire(domain: String): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        // DNS header: ID=0x0000 (RFC 8484), flags=0x0100 (RD=1), QDCOUNT=1
+        out.write(byteArrayOf(0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00))
+        domain.trimEnd('.').split('.').forEach { label ->
+            val bytes = label.toByteArray(Charsets.US_ASCII)
+            out.write(bytes.size)
+            out.write(bytes)
+        }
+        out.write(0x00) // End of QNAME
+        out.write(byteArrayOf(0x00, 0x01, 0x00, 0x01)) // QTYPE=A, QCLASS=IN
+        return out.toByteArray()
     }
 
     fun getConnectedWifiInfo(context: Context): WifiInfoData {

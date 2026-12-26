@@ -1,0 +1,543 @@
+package com.example.gamelag
+
+import android.app.ActivityManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.wifi.WifiInfo
+import android.net.wifi.WifiManager
+import android.os.BatteryManager
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import com.example.MainActivity
+import com.example.R
+import com.example.data.ConfigRepository
+import com.example.data.NetworkUtils
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+
+class GameLagMonitorService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val configRepo = ConfigRepository()
+    private val ringBuffer = PrimitiveTelemetryRingBuffer()
+    private val isStopping = AtomicBoolean(false)
+
+    private var monitorJob: Job? = null
+    private var activeTargetName: String = "Free Fire"
+    private var activeTargetHost: String = "sg.freefiremobile.com"
+    private var activeGatewayIp: String = "192.168.0.1"
+    private var startTimeMs: Long = 0L
+    private var useTcpFallbackForTarget: Boolean = false
+
+    private val cachedWifiRssi = AtomicInteger(PrimitiveTelemetryRingBuffer.RSSI_UNAVAILABLE.toInt())
+    private val cachedIsWifi = AtomicBoolean(false)
+    private var networkCallbackRegistered = false
+
+    private var connectivityManager: ConnectivityManager? = null
+    private var powerManager: PowerManager? = null
+    private var activityManager: ActivityManager? = null
+    private var notificationManager: NotificationManager? = null
+    private val reusableMemInfo = ActivityManager.MemoryInfo()
+
+    private val wifiCallback: ConnectivityManager.NetworkCallback by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    updateWifiCacheFromCapabilities(caps)
+                }
+
+                override fun onLost(network: Network) {
+                    cachedIsWifi.set(false)
+                    cachedWifiRssi.set(PrimitiveTelemetryRingBuffer.RSSI_UNAVAILABLE.toInt())
+                }
+            }
+        } else {
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    updateWifiCacheFromCapabilities(caps)
+                }
+
+                override fun onLost(network: Network) {
+                    cachedIsWifi.set(false)
+                    cachedWifiRssi.set(PrimitiveTelemetryRingBuffer.RSSI_UNAVAILABLE.toInt())
+                }
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        activityManager = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        ensureNotificationChannel()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopAndAnalyze()
+                return START_NOT_STICKY
+            }
+            ACTION_START -> {
+                if (monitorJob?.isActive == true) {
+                    return START_NOT_STICKY
+                }
+                isStopping.set(false)
+                val targetName = intent.getStringExtra(EXTRA_TARGET_NAME)?.trim().orEmpty().ifEmpty { "Game Server" }
+                val rawHost = intent.getStringExtra(EXTRA_TARGET_HOST)?.trim().orEmpty()
+                activeTargetName = targetName
+                activeTargetHost = GameLagDiagnosisEngine.sanitizeHost(rawHost, fallback = "1.1.1.1")
+                activeGatewayIp = NetworkUtils.getDefaultGateway(this)
+                startTimeMs = System.currentTimeMillis()
+                ringBuffer.clear()
+
+                val initialNotification = buildNotification("Starting $activeTargetName monitor…")
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        startForeground(
+                            NOTIFICATION_ID,
+                            initialNotification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                        )
+                    } else {
+                        startForeground(NOTIFICATION_ID, initialNotification)
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Unable to enter foreground: ${e.message}")
+                    GameLagSessionBus.setPhase(GameLagPhase.IDLE)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+
+                registerWifiCallback()
+                GameLagSessionBus.setPhase(GameLagPhase.MONITORING)
+                startTelemetryLoop()
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "Foreground service timeout hit (startId=$startId, type=$fgsType); finalizing report.")
+        stopAndAnalyze()
+    }
+
+    override fun onDestroy() {
+        unregisterWifiCallback()
+        monitorJob?.cancel()
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    private fun startTelemetryLoop() {
+        monitorJob?.cancel()
+        monitorJob = serviceScope.launch {
+            try {
+                // Resolve target domain to IPv4 once so per-tick probes never hang on DNS
+                val probeHost = withTimeoutOrNull(2500L) {
+                    GameLagDiagnosisEngine.resolveToIpv4(activeTargetHost)
+                } ?: activeTargetHost
+
+                // Auto-fallback check on session start for ICMP-blocked targets
+                useTcpFallbackForTarget = withTimeoutOrNull(1800L) {
+                    !GameLagDiagnosisEngine.checkIcmpReachable(probeHost)
+                } ?: true
+                if (useTcpFallbackForTarget) {
+                    Log.i(TAG, "ICMP blocked for $activeTargetHost ($probeHost); using TCP :443 fallback")
+                }
+
+                var tick = 0
+                var maxThermalSeen = 0
+                var lastHeadroomThermal = 0
+                var headroomUnsupported = false
+
+                while (isActive && !isStopping.get()) {
+                    val tickStart = System.currentTimeMillis()
+
+                    // Refresh gateway periodically in case DHCP/network changed
+                    if (tick % 15 == 0) {
+                        activeGatewayIp = NetworkUtils.getDefaultGateway(this@GameLagMonitorService)
+                    }
+
+                    // Concurrent Router + Game probes with strict per-tick timeout so timestamps stay aligned
+                    val gwDeferred = async {
+                        withTimeoutOrNull(1600L) {
+                            GameLagDiagnosisEngine.probeWithFallback(
+                                host = activeGatewayIp,
+                                preferTcp = false,
+                                timeoutMs = 1000
+                            )
+                        } ?: (PrimitiveTelemetryRingBuffer.RTT_LOSS_SENTINEL to false)
+                    }
+                    val gameDeferred = async {
+                        withTimeoutOrNull(1600L) {
+                            GameLagDiagnosisEngine.probeWithFallback(
+                                host = probeHost,
+                                preferTcp = useTcpFallbackForTarget,
+                                timeoutMs = 1000
+                            )
+                        } ?: (PrimitiveTelemetryRingBuffer.RTT_LOSS_SENTINEL to useTcpFallbackForTarget)
+                    }
+                    val (gwRtt, _) = gwDeferred.await()
+                    val (gameRtt, gameUsedTcp) = gameDeferred.await()
+                    if (gameUsedTcp) {
+                        useTcpFallbackForTarget = true
+                    }
+
+                    // Wi-Fi RSSI (zero startScan() calls)
+                    val isWifi = cachedIsWifi.get()
+                    val rssiShort = if (isWifi) {
+                        cachedWifiRssi.get().toShort()
+                    } else {
+                        PrimitiveTelemetryRingBuffer.RSSI_UNAVAILABLE
+                    }
+
+                    // RAM via single reusable MemoryInfo object
+                    val am = activityManager
+                    var ramPct = 0f
+                    var isLowMem = false
+                    if (am != null) {
+                        am.getMemoryInfo(reusableMemInfo)
+                        val total = reusableMemInfo.totalMem.coerceAtLeast(1L)
+                        val used = (total - reusableMemInfo.availMem).coerceAtLeast(0L)
+                        ramPct = (used.toFloat() / total.toFloat()) * 100f
+                        isLowMem = reusableMemInfo.lowMemory
+                    }
+
+                    // Battery temperature (tenths of C) universal fallback
+                    val tempTenth = readBatteryTempTenthC()
+
+                    // Thermal status + headroom strictly <= once every 12 seconds (every 6th tick)
+                    var thermalLevel = readCurrentThermalStatus()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !headroomUnsupported && tick % 6 == 0) {
+                        try {
+                            val headroom = powerManager?.getThermalHeadroom(0) ?: Float.NaN
+                            if (!headroom.isNaN()) {
+                                lastHeadroomThermal = when {
+                                    headroom > 1.0f -> 3 // Severe
+                                    headroom > 0.95f -> 2 // Moderate
+                                    headroom > 0.85f -> 1 // Light
+                                    else -> 0
+                                }
+                            }
+                        } catch (e: UnsupportedOperationException) {
+                            headroomUnsupported = true
+                            Log.w(TAG, "getThermalHeadroom unsupported on this device; using battery temp only.")
+                        } catch (e: Exception) {
+                            Log.w(TAG, "getThermalHeadroom error: ${e.message}")
+                        }
+                    }
+                    if (lastHeadroomThermal > thermalLevel) {
+                        thermalLevel = lastHeadroomThermal
+                    }
+                    if (thermalLevel > maxThermalSeen) {
+                        maxThermalSeen = thermalLevel
+                    }
+
+                    var flagsMask = 0
+                    if (isWifi) flagsMask = flagsMask or PrimitiveTelemetryRingBuffer.FLAG_IS_WIFI
+                    if (gameUsedTcp || useTcpFallbackForTarget) {
+                        flagsMask = flagsMask or PrimitiveTelemetryRingBuffer.FLAG_TCP_FALLBACK
+                    }
+                    if (isLowMem) flagsMask = flagsMask or PrimitiveTelemetryRingBuffer.FLAG_LOW_MEMORY
+
+                    ringBuffer.append(
+                        timestampMs = tickStart,
+                        gatewayRtt = gwRtt,
+                        gameRtt = gameRtt,
+                        rssiDbm = rssiShort,
+                        ramPct = ramPct,
+                        tempTenthC = tempTenth,
+                        thermal = thermalLevel.toByte(),
+                        sampleFlags = flagsMask.toByte()
+                    )
+
+                    val recent = ringBuffer.snapshotRecent(75)
+                    val elapsedSec = ((System.currentTimeMillis() - startTimeMs) / 1000L).coerceAtLeast(0L)
+                    GameLagSessionBus.updateLiveStats(
+                        GameLagLiveStats(
+                            targetName = activeTargetName,
+                            targetHost = activeTargetHost,
+                            gatewayIp = activeGatewayIp,
+                            elapsedSeconds = elapsedSec,
+                            sampleCount = ringBuffer.size(),
+                            latestGatewayMs = gwRtt,
+                            latestGameMs = gameRtt,
+                            latestWifiRssiDbm = rssiShort,
+                            latestRamPct = ramPct,
+                            latestTempC = if (tempTenth > 0) tempTenth / 10f else 0f,
+                            maxThermalStatus = maxThermalSeen,
+                            isWifi = isWifi,
+                            isTcpFallback = useTcpFallbackForTarget,
+                            recentGateway = recent.gatewayRttMs.map { if (it < 0f) -1.0 else it.toDouble() },
+                            recentGame = recent.gameRttMs.map { if (it < 0f) -1.0 else it.toDouble() }
+                        )
+                    )
+
+                    // Rate-limit notification text updates to every 6 seconds (every 3rd tick)
+                    if (tick % 3 == 0) {
+                        val gwLabel = if (gwRtt >= 0f) "${gwRtt.toInt()}ms" else "LOSS"
+                        val gameLabel = if (gameRtt >= 0f) "${gameRtt.toInt()}ms" else "LOSS"
+                        val text = "$activeTargetName: $gameLabel • Router: $gwLabel • ${GameLagDiagnosisEngine.formatDuration(elapsedSec)}"
+                        notificationManager?.notify(NOTIFICATION_ID, buildNotification(text))
+                    }
+
+                    // Async lightweight checkpoint every 30 seconds (every 15th tick)
+                    if (tick > 0 && tick % 15 == 0) {
+                        val snap = ringBuffer.snapshot()
+                        val targetNameCopy = activeTargetName
+                        val targetHostCopy = activeTargetHost
+                        val gwCopy = activeGatewayIp
+                        val tcpCopy = useTcpFallbackForTarget
+                        launch {
+                            try {
+                                val checkpoint = GameLagDiagnosisEngine.analyzeAndBuildReport(
+                                    snapshot = snap,
+                                    targetName = targetNameCopy,
+                                    targetHost = targetHostCopy,
+                                    gatewayIp = gwCopy,
+                                    durationSeconds = elapsedSec,
+                                    isTcpFallback = tcpCopy,
+                                    isCheckpoint = true
+                                )
+                                configRepo.saveGameLagCheckpoint(this@GameLagMonitorService, checkpoint)
+                            } catch (e: Exception) {
+                                Log.w(TAG, "Checkpoint save failed: ${e.message}")
+                            }
+                        }
+                    }
+
+                    tick++
+                    val spent = System.currentTimeMillis() - tickStart
+                    val waitMs = (TICK_INTERVAL_MS - spent).coerceAtLeast(250L)
+                    delay(waitMs)
+                }
+            } catch (_: CancellationException) {
+                // Normal shutdown
+            } catch (e: Exception) {
+                Log.e(TAG, "Telemetry loop crashed: ${e.message}")
+            }
+        }
+    }
+
+    private fun stopAndAnalyze() {
+        if (!isStopping.compareAndSet(false, true)) return
+        monitorJob?.cancel()
+        unregisterWifiCallback()
+        GameLagSessionBus.setPhase(GameLagPhase.ANALYZING)
+        GameLagSessionBus.setAnalysisStatus("Computing jitter, correlation & peaks…")
+
+        val snap = ringBuffer.snapshot()
+        val durationSec = if (startTimeMs > 0L) {
+            ((System.currentTimeMillis() - startTimeMs) / 1000L).coerceAtLeast(0L)
+        } else {
+            (snap.size * 2L)
+        }
+        val targetNameCopy = activeTargetName
+        val targetHostCopy = activeTargetHost
+        val gwCopy = activeGatewayIp
+        val tcpCopy = useTcpFallbackForTarget
+
+        // Update notification during analysis
+        notificationManager?.notify(NOTIFICATION_ID, buildNotification("Analyzing session…"))
+
+        serviceScope.launch {
+            try {
+                val report = GameLagDiagnosisEngine.analyzeAndBuildReport(
+                    snapshot = snap,
+                    targetName = targetNameCopy,
+                    targetHost = targetHostCopy,
+                    gatewayIp = gwCopy,
+                    durationSeconds = durationSec,
+                    isTcpFallback = tcpCopy,
+                    isCheckpoint = false,
+                    onStatus = { status ->
+                        GameLagSessionBus.setAnalysisStatus(status)
+                    }
+                )
+                configRepo.saveGameLagReport(this@GameLagMonitorService, report)
+                configRepo.clearGameLagCheckpoint(this@GameLagMonitorService)
+                GameLagSessionBus.setCompletedReport(report)
+            } catch (e: Exception) {
+                Log.e(TAG, "Analysis failed: ${e.message}")
+                GameLagSessionBus.setPhase(GameLagPhase.IDLE)
+            } finally {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        }
+    }
+
+    private fun readCurrentThermalStatus(): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                powerManager?.currentThermalStatus ?: 0
+            } catch (_: Exception) {
+                0
+            }
+        } else {
+            0
+        }
+    }
+
+    private fun readBatteryTempTenthC(): Short {
+        return try {
+            val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val temp = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
+            if (temp in 1..1200) temp.toShort() else 0
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    private fun registerWifiCallback() {
+        val cm = connectivityManager ?: return
+        try {
+            // Seed current Wi-Fi state immediately
+            val active = cm.activeNetwork
+            val caps = active?.let { cm.getNetworkCapabilities(it) }
+            if (caps != null) {
+                updateWifiCacheFromCapabilities(caps)
+            }
+            val request = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .build()
+            cm.registerNetworkCallback(request, wifiCallback)
+            networkCallbackRegistered = true
+        } catch (e: Exception) {
+            Log.w(TAG, "NetworkCallback registration failed: ${e.message}")
+        }
+    }
+
+    private fun unregisterWifiCallback() {
+        if (!networkCallbackRegistered) return
+        try {
+            connectivityManager?.unregisterNetworkCallback(wifiCallback)
+        } catch (_: Exception) {}
+        networkCallbackRegistered = false
+    }
+
+    @Suppress("DEPRECATION")
+    private fun updateWifiCacheFromCapabilities(caps: NetworkCapabilities) {
+        val isWifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        cachedIsWifi.set(isWifi)
+        if (!isWifi) {
+            cachedWifiRssi.set(PrimitiveTelemetryRingBuffer.RSSI_UNAVAILABLE.toInt())
+            return
+        }
+        val rssiFromCaps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val wifiInfo = caps.transportInfo as? WifiInfo
+            wifiInfo?.rssi ?: caps.signalStrength
+        } else {
+            Int.MIN_VALUE
+        }
+        val rssi = if (rssiFromCaps in -120..-1) {
+            rssiFromCaps
+        } else {
+            try {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                wm?.connectionInfo?.rssi ?: Int.MIN_VALUE
+            } catch (_: Exception) {
+                Int.MIN_VALUE
+            }
+        }
+        if (rssi in -120..-1) {
+            cachedWifiRssi.set(rssi)
+        }
+    }
+
+    private fun ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.game_lag_channel_name),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = getString(R.string.game_lag_channel_desc)
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+            }
+            notificationManager?.createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(contentText: String): Notification {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openPending = PendingIntent.getActivity(
+            this,
+            0,
+            openIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val stopIntent = Intent(this, GameLagMonitorService::class.java).apply {
+            action = ACTION_STOP
+        }
+        val stopPending = PendingIntent.getService(
+            this,
+            1,
+            stopIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(getString(R.string.game_lag_notif_title))
+            .setContentText(contentText)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setContentIntent(openPending)
+            .addAction(
+                0,
+                getString(R.string.game_lag_stop_action),
+                stopPending
+            )
+            .build()
+    }
+
+    companion object {
+        private const val TAG = "GameLagService"
+        private const val CHANNEL_ID = "game_lag_monitor_channel"
+        private const val NOTIFICATION_ID = 4201
+        private const val TICK_INTERVAL_MS = 2000L
+
+        const val ACTION_START = "com.example.gamelag.ACTION_START"
+        const val ACTION_STOP = "com.example.gamelag.ACTION_STOP"
+        const val EXTRA_TARGET_NAME = "extra_target_name"
+        const val EXTRA_TARGET_HOST = "extra_target_host"
+    }
+}

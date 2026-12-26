@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -37,6 +38,7 @@ enum class AppTab(val key: String, val icon: ImageVector) {
     DASHBOARD("dashboard", Icons.Default.Bolt),
     DNS("dns", Icons.Default.Dns),
     HEATMAP("heatmapTab", Icons.Default.GridOn),
+    GAME_MODE("gameModeTab", Icons.Default.SportsEsports),
     DIAGNOSTIC("diagnostic", Icons.Default.Hub)
 }
 
@@ -106,7 +108,7 @@ fun FloatingTabBar(
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = tabLabel,
-                            fontSize = 10.5.sp,
+                            fontSize = 9.5.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             color = textColor,
                             maxLines = 1,

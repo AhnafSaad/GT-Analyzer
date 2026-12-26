@@ -2,11 +2,13 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
@@ -15,12 +17,18 @@ import com.example.data.ConnectedWifiReader
 import com.example.data.DiagnosticRepository
 import com.example.data.NetworkUtils
 import com.example.data.SpeedTestManager
+import com.example.gamelag.GameLagMonitorService
+import com.example.gamelag.GameLagSessionBus
 import com.example.localization.AppLanguage
 import com.example.model.*
 import com.example.ui.components.AppTab
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -118,6 +126,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _nodesList = MutableStateFlow<List<DiagnosticWorkflowNode>>(emptyList())
     val nodesList = _nodesList.asStateFlow()
 
+    // 6. Game Mode Lag Monitor State (shared with GameLagMonitorService via GameLagSessionBus)
+    val gameLagPhase = GameLagSessionBus.phase
+    val gameLagLiveStats = GameLagSessionBus.liveStats
+    val gameLagAnalysisStatus = GameLagSessionBus.analysisStatus
+    val gameLagReport = GameLagSessionBus.latestReport
+    val gameLagLastSavedReport = GameLagSessionBus.lastSavedReport
+
     // Dialog state for server URL
     private val _showServerDialog = MutableStateFlow(false)
     val showServerDialog = _showServerDialog.asStateFlow()
@@ -167,6 +182,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             connectivityManager?.registerNetworkCallback(request, networkCallback)
         } catch (_: Exception) {}
 
+        // Seed last saved Game Mode report (or crash/OEM-kill checkpoint if newer)
+        val savedReport = configRepo.loadGameLagReport(application)
+        val savedCheckpoint = configRepo.loadGameLagCheckpoint(application)
+        val bestSaved = when {
+            savedCheckpoint != null && (savedReport == null || savedCheckpoint.createdAtMs > savedReport.createdAtMs) -> savedCheckpoint
+            else -> savedReport
+        }
+        GameLagSessionBus.seedSavedReport(bestSaved)
+
         // Start auto-refresh loops
         startDashboardLoop()
         startDnsLoop()
@@ -179,8 +203,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } catch (_: Exception) {}
     }
 
+    private val isDnsRefreshing = AtomicBoolean(false)
+
     fun selectTab(tab: AppTab) {
         _currentTab.value = tab
+        if (tab == AppTab.DNS) {
+            viewModelScope.launch {
+                refreshDnsPings()
+            }
+        }
     }
 
     fun toggleLanguage() {
@@ -294,33 +325,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun refreshDnsPings() {
-        val updated = _dnsResolvers.value.map { resolver ->
-            var sum = 0.0
-            var count = 0
-            for (domain in ConfigRepository.TEST_DOMAINS.take(2)) {
-                val lat = NetworkUtils.queryDohLatency(resolver.url, domain)
-                if (lat > 0) {
-                    sum += lat
-                    count++
-                }
+        if (!isDnsRefreshing.compareAndSet(false, true)) return
+        try {
+            coroutineScope {
+                val testDomain = ConfigRepository.TEST_DOMAINS.firstOrNull() ?: "google.com"
+                val updated = _dnsResolvers.value.map { resolver ->
+                    async {
+                        val lat = NetworkUtils.queryDohWithFallback(
+                            resolverUrl = resolver.url,
+                            fallbackDohUrl = resolver.fallbackDohUrl,
+                            fallbackIp = resolver.fallbackIp,
+                            domain = testDomain
+                        )
+                        val avg = if (lat > 0.0) {
+                            Math.round(lat * 10.0) / 10.0
+                        } else {
+                            0.0
+                        }
+
+                        if (avg > 0.0) {
+                            val recent = (resolver.recentPings + avg).takeLast(3)
+                            val smoothed = Math.round(recent.average() * 10.0) / 10.0
+                            resolver.copy(
+                                pingMs = smoothed,
+                                recentPings = recent,
+                                status = when {
+                                    smoothed <= configRepo.thresholds.dnsSmoothMax -> "green"
+                                    smoothed <= configRepo.thresholds.dnsPlayableMax -> "yellow"
+                                    else -> "red"
+                                }
+                            )
+                        } else {
+                            resolver.copy(status = if (resolver.recentPings.isEmpty()) "red" else resolver.status)
+                        }
+                    }
+                }.awaitAll()
+                _dnsResolvers.value = updated
             }
-            var avg = if (count > 0) sum / count else (30.0 + Random.nextDouble() * 30.0)
-            avg = Math.round(avg * 10.0) / 10.0
-
-            val recent = (resolver.recentPings + avg).takeLast(3)
-            val smoothed = Math.round(recent.average() * 10.0) / 10.0
-
-            resolver.copy(
-                pingMs = smoothed,
-                recentPings = recent,
-                status = when {
-                    smoothed <= configRepo.thresholds.dnsSmoothMax -> "green"
-                    smoothed <= configRepo.thresholds.dnsPlayableMax -> "yellow"
-                    else -> "red"
-                }
-            )
+        } finally {
+            isDnsRefreshing.set(false)
         }
-        _dnsResolvers.value = updated
     }
 
     // --- Nearby WiFi Scan ---
@@ -549,6 +593,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _nodesList.value = res.nodes
             _diagnosticResult.value = res
         }
+    }
+
+    // --- Game Mode Lag Monitor Controls ---
+    fun startGameLagMonitoring(targetName: String, targetHost: String) {
+        val app = getApplication<Application>()
+        val intent = Intent(app, GameLagMonitorService::class.java).apply {
+            action = GameLagMonitorService.ACTION_START
+            putExtra(GameLagMonitorService.EXTRA_TARGET_NAME, targetName)
+            putExtra(GameLagMonitorService.EXTRA_TARGET_HOST, targetHost)
+        }
+        try {
+            ContextCompat.startForegroundService(app, intent)
+        } catch (_: Exception) {
+            GameLagSessionBus.resetToIdle()
+        }
+    }
+
+    fun stopGameLagMonitoring() {
+        val app = getApplication<Application>()
+        val intent = Intent(app, GameLagMonitorService::class.java).apply {
+            action = GameLagMonitorService.ACTION_STOP
+        }
+        try {
+            app.startService(intent)
+        } catch (_: Exception) {
+            GameLagSessionBus.resetToIdle()
+        }
+    }
+
+    fun resetGameLagToIdle() {
+        GameLagSessionBus.resetToIdle()
+    }
+
+    fun viewLastSavedGameLagReport() {
+        GameLagSessionBus.viewSavedReport()
     }
 
     // Server Config Dialog
