@@ -43,6 +43,7 @@ credentials = "1.5.0"
 googleid = "1.1.1"
 appUpdate = "2.1.0"
 fragment = "1.8.4"
+hevtunnel = "1.0.1"
 
 
 [libraries]
@@ -102,6 +103,7 @@ androidx-credentials = { group = "androidx.credentials", name = "credentials", v
 androidx-credentials-play-services = { group = "androidx.credentials", name = "credentials-play-services-auth", version.ref = "credentials" }
 googleid = { group = "com.google.android.libraries.identity.googleid", name = "googleid", version.ref = "googleid" }
 play-app-update-ktx = { group = "com.google.android.play", name = "app-update-ktx", version.ref = "appUpdate" }
+zaneschepke-hevtunnel = { group = "com.zaneschepke", name = "hevtunnel", version.ref = "hevtunnel" }
 
 
 [plugins]

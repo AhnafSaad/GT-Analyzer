@@ -16,6 +16,20 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Package visibility for detecting installed game apps before starting per-app VPN capture -->
+    <queries>
+        <package android:name="com.dts.freefireth" />
+        <package android:name="com.dts.freefiremax" />
+        <package android:name="com.tencent.ig" />
+        <package android:name="com.pubg.imobile" />
+        <package android:name="com.pubg.krmobile" />
+        <package android:name="com.vng.pubgmobile" />
+        <package android:name="jp.konami.pesam" />
+        <package android:name="com.konami.pesactivate" />
+        <package android:name="com.activision.callofduty.shooter" />
+        <package android:name="com.garena.game.codm" />
+    </queries>
+
     <application
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -60,6 +74,15 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-initiated background network latency, Wi-Fi RSSI, RAM, and thermal telemetry monitoring during online gameplay to diagnose lag causes and generate a diagnostic report when stopped." />
+        </service>
+
+        <service
+            android:name=".gamelag.GameTrafficCaptureService"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
         </service>
     </application>
 

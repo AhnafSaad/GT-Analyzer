@@ -11,6 +11,8 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
+import android.text.Layout
+import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import androidx.core.content.FileProvider
@@ -39,14 +41,49 @@ object GameLagReportImageGenerator {
         val hasHop = report.bottleneckHop != null
         val hasControl = report.tracerouteRan
         val hasCgnat = report.cgnatDetected || (report.bottleneckHop?.isCgnat == true)
+        val topDetectedServer = selectBestMatchServer(report.detectedServerIps)
+        val hasDetectedServer = topDetectedServer != null
         val isLowSampleRun = report.durationSeconds >= 20L && report.sampleCount < (report.durationSeconds / 5L)
 
+        val targetBlocked = report.gameStats.sampleCount > 0 &&
+            report.gameStats.lossPct >= 99.0 &&
+            report.tracerouteRan &&
+            report.controlCheckLossPct < 20.0
+        val verdictTipPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#181521")
+            textSize = 18.5f
+        }
+        val vTipRaw = if (targetBlocked) {
+            if (language == AppLanguage.BN) {
+                "টার্গেট ICMP/TCP ব্লক করেছে — তবে ইন্টারনেট (1.1.1.1) স্বাভাবিক (${report.controlCheckAvgMs} ms)।"
+            } else {
+                "Target blocked ICMP/TCP — internet control (1.1.1.1) is healthy (${report.controlCheckAvgMs} ms)."
+            }
+        } else {
+            GameLagDiagnosisEngine.buildVerdictReason(report, language)
+        }
+        val tipMaxW = (contentW - 48f).toInt().coerceAtLeast(100)
+        @Suppress("DEPRECATION")
+        val vTipLayout = StaticLayout(
+            vTipRaw,
+            verdictTipPaint,
+            tipMaxW,
+            Layout.Alignment.ALIGN_NORMAL,
+            1.22f,
+            0f,
+            false
+        )
+        val verdictBannerH = maxOf(104f, 62f + vTipLayout.height.toFloat() + 20f)
+
         var totalHeight = 48f + 132f // top pad + header
-        totalHeight += 126f // verdict banner
+        totalHeight += verdictBannerH + 22f // verdict banner + gap
         if (isLowSampleRun) {
             totalHeight += 62f // throttled background warning strip
         }
         totalHeight += 286f // 2x2 metric grid
+        if (hasDetectedServer) {
+            totalHeight += 62f
+        }
         if (hasHop) {
             totalHeight += 124f
         } else if (hasCgnat) {
@@ -128,7 +165,7 @@ object GameLagReportImageGenerator {
 
         // 2. Verdict Banner
         val (vMain, vBg, vBorder) = verdictHexPalette(report.verdict)
-        val bannerRect = RectF(padX, y, width - padX, y + 104f)
+        val bannerRect = RectF(padX, y, width - padX, y + verdictBannerH)
         drawRoundedCard(canvas, bannerRect, 20f, vBg, vBorder, 2.5f)
 
         val verdictTitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -136,14 +173,6 @@ object GameLagReportImageGenerator {
             textSize = 27f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        val verdictTipPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#181521")
-            textSize = 19f
-        }
-        val targetBlocked = report.gameStats.sampleCount > 0 &&
-            report.gameStats.lossPct >= 99.0 &&
-            report.tracerouteRan &&
-            report.controlCheckLossPct < 20.0
         val vTitle = ellipsize(
             if (targetBlocked) {
                 if (language == AppLanguage.BN) "টার্গেট রেসপন্স করেনি (ব্লকড/ডাউন)" else "Target Unreachable (Blocked/Down)"
@@ -153,27 +182,17 @@ object GameLagReportImageGenerator {
             verdictTitlePaint,
             contentW - 52f
         )
-        val vTip = ellipsize(
-            if (targetBlocked) {
-                if (language == AppLanguage.BN) {
-                    "টার্গেট ICMP/TCP ব্লক করেছে — তবে ইন্টারনেট (1.1.1.1) স্বাভাবিক (${report.controlCheckAvgMs} ms)।"
-                } else {
-                    "Target blocked ICMP/TCP — internet control (1.1.1.1) is healthy (${report.controlCheckAvgMs} ms)."
-                }
-            } else {
-                verdictTip(report.verdict, language)
-            },
-            verdictTipPaint,
-            contentW - 52f
-        )
 
         // Indicator dot
         val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = vMain }
         canvas.drawCircle(padX + 28f, y + 36f, 9f, dotPaint)
         canvas.drawText(vTitle, padX + 48f, y + 45f, verdictTitlePaint)
-        canvas.drawText(vTip, padX + 24f, y + 80f, verdictTipPaint)
+        canvas.save()
+        canvas.translate(padX + 24f, y + 60f)
+        vTipLayout.draw(canvas)
+        canvas.restore()
 
-        y += 124f
+        y += verdictBannerH + 20f
 
         // Optional low-sample / OEM throttle notice
         if (isLowSampleRun) {
@@ -256,6 +275,39 @@ object GameLagReportImageGenerator {
             }
         )
         y += cardH + 22f
+
+        // 3b. Detected Real Game Server Callout (proof of actual game server IP)
+        if (topDetectedServer != null) {
+            val role = classifyServerFlow(topDetectedServer)
+            val isMatch = role == ServerFlowRole.MATCH_UDP
+            val srvRect = RectF(padX, y, width - padX, y + 48f)
+            drawRoundedCard(
+                canvas, srvRect, 14f,
+                if (isMatch) Color.parseColor("#E7F8EF") else Color.parseColor("#EFF6FF"),
+                if (isMatch) Color.parseColor("#BEEAD1") else Color.parseColor("#BFDBFE"),
+                1.5f
+            )
+            val srvPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (isMatch) Color.parseColor("#047857") else Color.parseColor("#1D4ED8")
+                textSize = 17.5f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val roleTag = when (role) {
+                ServerFlowRole.MATCH_UDP -> "LIVE MATCH UDP"
+                ServerFlowRole.GAME_TCP -> "GAME TCP"
+                ServerFlowRole.WEB_CDN -> "CDN/WEB"
+            }
+            val totalKb = (topDetectedServer.bytesSent + topDetectedServer.bytesReceived) / 1024.0
+            val pkts = topDetectedServer.packetsSent + topDetectedServer.packetsReceived
+            val pktStr = if (pkts > 0L) "  •  $pkts pkts" else ""
+            val msg = ellipsize(
+                "$roleTag: ${topDetectedServer.ip}:${topDetectedServer.port}$pktStr  •  ${"%.1f".format(Locale.US, totalKb)} KB",
+                srvPaint,
+                contentW - 36f
+            )
+            canvas.drawText(msg, padX + 18f, y + 31f, srvPaint)
+            y += 62f
+        }
 
         // 4. Conditional Bottleneck Hop / CGNAT
         if (hasHop) {
@@ -343,10 +395,19 @@ object GameLagReportImageGenerator {
                 color = Color.parseColor("#64748B")
                 textSize = 16.5f
             }
+            val routerFlagged = GameLagDiagnosisEngine.isRouterFlagged(report)
             val msg = if (language == AppLanguage.BN) {
-                "Upstream Traceroute: চালানো হয়নি (গেম পিং ও রাউটার স্ট্যাটাস স্বাভাবিক বা রাউটারে সমস্যা)।"
+                if (routerFlagged) {
+                    "Upstream Traceroute: চালানো হয়নি — মূল স্পাইক ও জিটার রাউটার/Wi-Fi হপেই পাওয়া গেছে।"
+                } else {
+                    "Upstream Traceroute: চালানো হয়নি — গেম পিং স্বাভাবিক সীমার মধ্যে ছিল।"
+                }
             } else {
-                "Upstream Traceroute: Skipped (game link healthy or issue isolated to local router)."
+                if (routerFlagged) {
+                    "Upstream Traceroute: Skipped — spikes and jitter were isolated to the local router/Wi-Fi hop."
+                } else {
+                    "Upstream Traceroute: Skipped — game link stayed within normal thresholds."
+                }
             }
             canvas.drawText(ellipsize(msg, ctrlPaint, contentW - 36f), padX + 18f, y + 27f, ctrlPaint)
             y += 56f

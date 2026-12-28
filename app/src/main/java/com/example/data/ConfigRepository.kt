@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import com.example.gamelag.matchServerScore
 import com.example.model.DnsResolver
 import com.example.model.GameServer
 import com.example.model.GlobalThresholds
@@ -175,6 +176,81 @@ class ConfigRepository {
         } catch (_: Exception) { }
     }
 
+    fun saveDiscoveredServersForPreset(
+        context: Context,
+        presetId: String,
+        servers: List<com.example.gamelag.DetectedServerIp>
+    ) {
+        if (presetId.isBlank() || servers.isEmpty()) return
+        try {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val root = try {
+                val raw = prefs.getString(KEY_DISCOVERED_SERVERS, null)
+                if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw)
+            } catch (_: Exception) {
+                JSONObject()
+            }
+            val sorted = servers
+                .sortedByDescending { it.matchServerScore() }
+                .take(15)
+            root.put(presetId, detectedServersToJsonArray(sorted))
+            prefs.edit().putString(KEY_DISCOVERED_SERVERS, root.toString()).apply()
+        } catch (_: Exception) { }
+    }
+
+    fun clearDiscoveredServersForPreset(context: Context, presetId: String) {
+        if (presetId.isBlank()) return
+        try {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_DISCOVERED_SERVERS, null) ?: return
+            val root = JSONObject(raw)
+            root.remove(presetId)
+            prefs.edit().putString(KEY_DISCOVERED_SERVERS, root.toString()).apply()
+        } catch (_: Exception) { }
+    }
+
+    fun loadDiscoveredServersForPreset(
+        context: Context,
+        presetId: String
+    ): List<com.example.gamelag.DetectedServerIp> {
+        if (presetId.isBlank()) return emptyList()
+        return try {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_DISCOVERED_SERVERS, null) ?: return emptyList()
+            val root = JSONObject(raw)
+            jsonArrayToDetectedServers(root.optJSONArray(presetId))
+                .sortedByDescending { it.matchServerScore() }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun loadAllDiscoveredTopServers(context: Context): Map<String, com.example.gamelag.DetectedServerIp> {
+        return try {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_DISCOVERED_SERVERS, null) ?: return emptyMap()
+            val root = JSONObject(raw)
+            val result = mutableMapOf<String, com.example.gamelag.DetectedServerIp>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val presetId = keys.next()
+                val top = com.example.gamelag.selectBestMatchServer(
+                    jsonArrayToDetectedServers(root.optJSONArray(presetId))
+                )
+                if (top != null && top.ip.isNotBlank()) {
+                    result[presetId] = top
+                }
+            }
+            result
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun loadAllDiscoveredTopIps(context: Context): Map<String, String> {
+        return loadAllDiscoveredTopServers(context).mapValues { it.value.ip }
+    }
+
     private fun saveReportInternal(context: Context, key: String, report: com.example.gamelag.GameLagReport) {
         try {
             val obj = JSONObject().apply {
@@ -202,6 +278,7 @@ class ConfigRepository {
                 put("isCheckpoint", report.isCheckpoint)
                 put("chartGateway60", JSONArray().apply { report.chartGateway60.forEach { put(it) } })
                 put("chartGame60", JSONArray().apply { report.chartGame60.forEach { put(it) } })
+                put("detectedServerIps", detectedServersToJsonArray(report.detectedServerIps))
                 val hop = report.bottleneckHop
                 if (hop != null) {
                     put("bottleneckHop", JSONObject().apply {
@@ -274,7 +351,8 @@ class ConfigRepository {
                 verdict = verdict,
                 chartGateway60 = jsonArrayToDoubles(obj.optJSONArray("chartGateway60")),
                 chartGame60 = jsonArrayToDoubles(obj.optJSONArray("chartGame60")),
-                isCheckpoint = obj.optBoolean("isCheckpoint", false)
+                isCheckpoint = obj.optBoolean("isCheckpoint", false),
+                detectedServerIps = jsonArrayToDetectedServers(obj.optJSONArray("detectedServerIps"))
             )
         } catch (_: Exception) {
             null
@@ -317,11 +395,53 @@ class ConfigRepository {
         return list
     }
 
+    private fun detectedServersToJsonArray(servers: List<com.example.gamelag.DetectedServerIp>): JSONArray {
+        return JSONArray().apply {
+            servers.forEach { s ->
+                put(JSONObject().apply {
+                    put("ip", s.ip)
+                    put("port", s.port)
+                    put("protocol", s.protocol)
+                    put("bytesSent", s.bytesSent)
+                    put("bytesReceived", s.bytesReceived)
+                    put("firstSeenMs", s.firstSeenMs)
+                    put("lastSeenMs", s.lastSeenMs)
+                    put("packetsSent", s.packetsSent)
+                    put("packetsReceived", s.packetsReceived)
+                })
+            }
+        }
+    }
+
+    private fun jsonArrayToDetectedServers(arr: JSONArray?): List<com.example.gamelag.DetectedServerIp> {
+        if (arr == null) return emptyList()
+        val list = ArrayList<com.example.gamelag.DetectedServerIp>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val ip = obj.optString("ip").takeIf { it.isNotBlank() } ?: continue
+            list.add(
+                com.example.gamelag.DetectedServerIp(
+                    ip = ip,
+                    port = obj.optInt("port", 0),
+                    protocol = obj.optString("protocol", "UDP"),
+                    bytesSent = obj.optLong("bytesSent", 0L),
+                    bytesReceived = obj.optLong("bytesReceived", 0L),
+                    firstSeenMs = obj.optLong("firstSeenMs", 0L),
+                    lastSeenMs = obj.optLong("lastSeenMs", 0L),
+                    packetsSent = obj.optLong("packetsSent", 0L),
+                    packetsReceived = obj.optLong("packetsReceived", 0L)
+                )
+            )
+        }
+        return list
+    }
+
     companion object {
         private const val PREFS_NAME = "gt_wifi_analyzer_prefs"
         private const val KEY_ROOM_MEASUREMENTS = "room_measurements_json"
         private const val KEY_GAME_LAG_REPORT = "game_lag_last_report_json"
         private const val KEY_GAME_LAG_CHECKPOINT = "game_lag_checkpoint_json"
+        private const val KEY_DISCOVERED_SERVERS = "game_lag_discovered_servers_json"
 
         fun defaultGameServers(): List<GameServer> = listOf(
             GameServer(

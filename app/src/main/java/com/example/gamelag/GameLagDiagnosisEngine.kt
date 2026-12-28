@@ -290,7 +290,7 @@ object GameLagDiagnosisEngine {
                 }
             }
         }
-        return if (gameSpikes > 0) round1((coSpikes.toDouble() / gameSpikes.toDouble()) * 100.0) else 0.0
+        return if (gameSpikes >= 2) round1((coSpikes.toDouble() / gameSpikes.toDouble()) * 100.0) else 0.0
     }
 
     /**
@@ -431,6 +431,7 @@ object GameLagDiagnosisEngine {
         durationSeconds: Long,
         isTcpFallback: Boolean,
         isCheckpoint: Boolean,
+        detectedServerIps: List<DetectedServerIp> = emptyList(),
         onStatus: (String) -> Unit = {}
     ): GameLagReport = withContext(Dispatchers.Default) {
         val routerStats = computeLinkMetrics(snapshot.gatewayRttMs)
@@ -456,11 +457,14 @@ object GameLagDiagnosisEngine {
         }
         val peakTempC = if (peakTempTenth > 0) (peakTempTenth / 10f) else 0f
 
+        val routerElevatedForCorrelation =
+            routerStats.p95Ms >= 20.0 ||
+                routerStats.madJitterMs >= 8.0 ||
+                routerStats.lossPct >= 2.0
         val routerBad = routerStats.lossPct >= 5.0 ||
             routerStats.p95Ms >= 25.0 ||
             routerStats.madJitterMs >= 12.0 ||
-            coSpikeRatio >= 50.0 ||
-            pearsonR >= 0.65
+            ((coSpikeRatio >= 50.0 || pearsonR >= 0.65) && routerElevatedForCorrelation)
 
         val netBad = gameStats.lossPct >= 3.0 ||
             gameStats.p95Ms >= 110.0 ||
@@ -474,9 +478,16 @@ object GameLagDiagnosisEngine {
         var bottleneckHop: BottleneckHopInfo? = null
         var cgnatDetected = false
 
+        val bestMatchServer = selectBestMatchServer(detectedServerIps)
+        val highestTrafficIp = bestMatchServer?.ip
+
         if (!isCheckpoint && netBad && !routerBad) {
             tracerouteRan = true
-            val traceTarget = if (gameStats.lossPct >= 99.0) "1.1.1.1" else targetHost
+            val traceTarget = when {
+                !highestTrafficIp.isNullOrBlank() -> highestTrafficIp
+                gameStats.lossPct >= 99.0 -> "1.1.1.1"
+                else -> targetHost
+            }
             val trace = runConditionalSmartTraceroute(traceTarget, onStatus)
             controlAvgMs = trace.controlAvgMs
             controlLossPct = trace.controlLossPct
@@ -519,8 +530,162 @@ object GameLagDiagnosisEngine {
             verdict = verdict,
             chartGateway60 = downsampleMaxPreserving(snapshot.gatewayRttMs, 60),
             chartGame60 = downsampleMaxPreserving(snapshot.gameRttMs, 60),
-            isCheckpoint = isCheckpoint
+            isCheckpoint = isCheckpoint,
+            detectedServerIps = detectedServerIps.sortedByDescending { it.matchServerScore() }
         )
+    }
+
+    fun isRouterFlagged(report: GameLagReport): Boolean {
+        val r = report.routerStats
+        val elevatedForCorrelation = r.p95Ms >= 20.0 || r.madJitterMs >= 8.0 || r.lossPct >= 2.0
+        return r.lossPct >= 5.0 ||
+            r.p95Ms >= 25.0 ||
+            r.madJitterMs >= 12.0 ||
+            ((report.coSpikeRatioPct >= 50.0 || report.pearsonR >= 0.65) && elevatedForCorrelation)
+    }
+
+    fun buildVerdictReason(report: GameLagReport, language: AppLanguage): String {
+        val r = report.routerStats
+        val g = report.gameStats
+        val isBn = language == AppLanguage.BN
+
+        val routerReasons = buildList {
+            if (r.lossPct >= 5.0) {
+                add(if (isBn) "লস ${r.lossPct}%" else "loss ${r.lossPct}%")
+            }
+            if (r.p95Ms >= 25.0) {
+                add("P95 ${r.p95Ms} ms")
+            }
+            if (r.madJitterMs >= 12.0) {
+                add(if (isBn) "জিটার ${r.madJitterMs} ms" else "jitter ${r.madJitterMs} ms")
+            }
+            if (report.coSpikeRatioPct >= 50.0) {
+                add(if (isBn) "কো-স্পাইক ${report.coSpikeRatioPct}%" else "co-spike ${report.coSpikeRatioPct}%")
+            }
+            if (report.pearsonR >= 0.65) {
+                add("r=${report.pearsonR}")
+            }
+        }
+
+        val gameReasons = buildList {
+            if (g.lossPct >= 3.0) {
+                add(if (isBn) "লস ${g.lossPct}%" else "loss ${g.lossPct}%")
+            }
+            if (g.p95Ms >= 110.0) {
+                add("P95 ${g.p95Ms} ms")
+            }
+            if (g.madJitterMs >= 20.0) {
+                add(if (isBn) "জিটার ${g.madJitterMs} ms" else "jitter ${g.madJitterMs} ms")
+            }
+        }
+
+        val phoneReasons = buildList {
+            if (report.peakTempC >= 42f) {
+                add(if (isBn) "তাপ ${report.peakTempC}°C" else "temp ${report.peakTempC}°C")
+            }
+            if (report.maxThermalStatus >= 2) {
+                add("thermal L${report.maxThermalStatus}")
+            }
+            if (report.peakRamPct >= 92f) {
+                add("RAM ${report.peakRamPct}%")
+            }
+            if (report.lowMemoryHits > 0) {
+                add("LowMem ${report.lowMemoryHits}")
+            }
+        }
+
+        return when (report.verdict) {
+            GameLagVerdict.HEALTHY -> if (isBn) {
+                "রাউটার, গেম পিং ও ফোনের তাপ/RAM সবকিছু স্বাভাবিক ছিল।"
+            } else {
+                "No significant spikes, packet loss, or device throttling detected."
+            }
+
+            GameLagVerdict.ROUTER_WIFI_ISSUE -> {
+                val details = routerReasons.joinToString(", ")
+                if (r.lossPct < 5.0 && details.isNotEmpty()) {
+                    if (isBn) {
+                        "রাউটারে লস কম (${r.lossPct}%), কিন্তু স্পাইক ও জিটার বেশি ($details) — রাউটার রিস্টার্ট বা চ্যানেল/ব্যাকগ্রাউন্ড লোড চেক করুন।"
+                    } else {
+                        "Low router loss (${r.lossPct}%), but high latency spikes/jitter ($details) — reboot router or check channel/load."
+                    }
+                } else if (details.isNotEmpty()) {
+                    if (isBn) {
+                        "রাউটার/Wi-Fi-এ সমস্যা ($details) — রাউটারের কাছে আসুন বা রিস্টার্ট করুন।"
+                    } else {
+                        "Router/Wi-Fi issue ($details) — move closer to the router or reboot it."
+                    }
+                } else {
+                    if (isBn) {
+                        "রাউটার/Wi-Fi সিগন্যাল অস্থিতিশীল ছিল — রাউটার রিস্টার্ট বা লোড চেক করুন।"
+                    } else {
+                        "Router/Wi-Fi link was unstable — reboot router or check network load."
+                    }
+                }
+            }
+
+            GameLagVerdict.ISP_UPSTREAM_ISSUE -> {
+                val hop = report.bottleneckHop
+                if (hop != null) {
+                    if (isBn) {
+                        "রাউটার স্বাভাবিক; সমস্যা ISP হপ #${hop.ttl} (${hop.ip}, +${hop.deltaMs} ms)-এ। রিপোর্টটি ISP-কে পাঠান।"
+                    } else {
+                        "Router looks clean; bottleneck at ISP hop #${hop.ttl} (${hop.ip}, +${hop.deltaMs} ms). Share this report with your ISP."
+                    }
+                } else {
+                    val ctrl = if (isBn) {
+                        "কন্ট্রোল (1.1.1.1): Avg ${report.controlCheckAvgMs} ms, লস ${report.controlCheckLossPct}%"
+                    } else {
+                        "Control (1.1.1.1): Avg ${report.controlCheckAvgMs} ms, loss ${report.controlCheckLossPct}%"
+                    }
+                    if (isBn) {
+                        "রাউটার স্বাভাবিক; সমস্যা ISP আপস্ট্রিমে ($ctrl)।"
+                    } else {
+                        "Router looks clean; issue is upstream on your ISP ($ctrl)."
+                    }
+                }
+            }
+
+            GameLagVerdict.GAME_SERVER_ISSUE -> {
+                val details = gameReasons.joinToString(", ")
+                if (isBn) {
+                    val part = if (details.isNotEmpty()) " ($details)" else ""
+                    "রাউটার ও ISP স্বাভাবিক; সমস্যা গেম সার্ভার/রুটে$part। অন্য রিজিয়ন চেষ্টা করুন।"
+                } else {
+                    val part = if (details.isNotEmpty()) " ($details)" else ""
+                    "Router & ISP look clean; issue is on the game server/route$part. Try another region."
+                }
+            }
+
+            GameLagVerdict.PHONE_THERMAL_RAM_ISSUE -> {
+                val details = phoneReasons.joinToString(", ")
+                if (isBn) {
+                    val part = if (details.isNotEmpty()) " ($details)" else ""
+                    "নেটওয়ার্ক স্বাভাবিক; সমস্যা ফোনের তাপ/RAM-এ$part। ব্যাকগ্রাউন্ড অ্যাপ বন্ধ করুন।"
+                } else {
+                    val part = if (details.isNotEmpty()) " ($details)" else ""
+                    "Network looks clean; phone thermal/RAM issue$part. Close background apps."
+                }
+            }
+
+            GameLagVerdict.MULTI_CAUSE -> {
+                val parts = buildList {
+                    if (isRouterFlagged(report) && routerReasons.isNotEmpty()) {
+                        add((if (isBn) "রাউটার: " else "Router: ") + routerReasons.joinToString(", "))
+                    } else if (gameReasons.isNotEmpty()) {
+                        add((if (isBn) "নেটওয়ার্ক: " else "Network: ") + gameReasons.joinToString(", "))
+                    }
+                    if (phoneReasons.isNotEmpty()) {
+                        add((if (isBn) "ফোন: " else "Phone: ") + phoneReasons.joinToString(", "))
+                    }
+                }.joinToString(" • ")
+                if (isBn) {
+                    if (parts.isNotEmpty()) "একাধিক সমস্যা: $parts" else "নেটওয়ার্ক ও ফোনের তাপ/RAM দুটোতেই চাপ রয়েছে।"
+                } else {
+                    if (parts.isNotEmpty()) "Multiple causes: $parts" else "Both network instability and phone heat/RAM pressure were detected."
+                }
+            }
+        }
     }
 
     fun formatShareableReport(report: GameLagReport, language: AppLanguage): String {
@@ -538,6 +703,7 @@ object GameLagDiagnosisEngine {
         sb.appendLine("Gateway: ${report.gatewayIp}")
         sb.appendLine("Duration: ${formatDuration(report.durationSeconds)} (${report.sampleCount} samples)")
         sb.appendLine("Verdict: $verdictText")
+        sb.appendLine("Reason: ${buildVerdictReason(report, language)}")
         if (report.isTcpFallback) sb.appendLine("Probe Mode: TCP :443 fallback")
         sb.appendLine()
         sb.appendLine("Router -> Avg: ${report.routerStats.avgMs} ms | P95: ${report.routerStats.p95Ms} ms | Jitter: ${report.routerStats.madJitterMs} ms | Loss: ${report.routerStats.lossPct}%")
@@ -552,6 +718,20 @@ object GameLagDiagnosisEngine {
         }
         if (report.cgnatDetected) {
             sb.appendLine("Note: CGNAT (100.64.0.0/10) detected on route (informational).")
+        }
+        if (report.detectedServerIps.isNotEmpty()) {
+            sb.appendLine("Detected Server IPs:")
+            report.detectedServerIps.take(6).forEach { srv ->
+                val roleLabel = when (classifyServerFlow(srv)) {
+                    ServerFlowRole.MATCH_UDP -> "MATCH UDP"
+                    ServerFlowRole.GAME_TCP -> "GAME TCP"
+                    ServerFlowRole.WEB_CDN -> "WEB/CDN"
+                }
+                val totalKb = (srv.bytesSent + srv.bytesReceived) / 1024.0
+                val pkts = srv.packetsSent + srv.packetsReceived
+                val pktPart = if (pkts > 0L) " • ${pkts} pkts" else ""
+                sb.appendLine("  - [$roleLabel] ${srv.ip}:${srv.port} (${srv.protocol})$pktPart • ${"%.1f".format(Locale.US, totalKb)} KB")
+            }
         }
         return sb.toString().trim()
     }

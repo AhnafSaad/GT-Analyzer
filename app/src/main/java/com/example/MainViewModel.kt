@@ -17,8 +17,10 @@ import com.example.data.ConnectedWifiReader
 import com.example.data.DiagnosticRepository
 import com.example.data.NetworkUtils
 import com.example.data.SpeedTestManager
+import android.net.VpnService
 import com.example.gamelag.GameLagMonitorService
 import com.example.gamelag.GameLagSessionBus
+import com.example.gamelag.GameTrafficCaptureService
 import com.example.localization.AppLanguage
 import com.example.model.*
 import com.example.ui.components.AppTab
@@ -126,12 +128,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _nodesList = MutableStateFlow<List<DiagnosticWorkflowNode>>(emptyList())
     val nodesList = _nodesList.asStateFlow()
 
-    // 6. Game Mode Lag Monitor State (shared with GameLagMonitorService via GameLagSessionBus)
+    // 6. Game Mode Lag Monitor State (shared with GameLagMonitorService & GameTrafficCaptureService via GameLagSessionBus)
     val gameLagPhase = GameLagSessionBus.phase
     val gameLagLiveStats = GameLagSessionBus.liveStats
     val gameLagAnalysisStatus = GameLagSessionBus.analysisStatus
     val gameLagReport = GameLagSessionBus.latestReport
     val gameLagLastSavedReport = GameLagSessionBus.lastSavedReport
+    val gameLagDetectedServerIps = GameLagSessionBus.detectedServerIps
+    val gameLagCaptureUnavailableNote = GameLagSessionBus.captureUnavailableNote
+    val gameLagVpnDiagnostics = GameLagSessionBus.vpnDiagnostics
+
+    private val _discoveredTopServersByPreset = MutableStateFlow(configRepo.loadAllDiscoveredTopServers(application))
+    val discoveredTopServersByPreset = _discoveredTopServersByPreset.asStateFlow()
+
+    private val _discoveredTopIpsByPreset = MutableStateFlow(configRepo.loadAllDiscoveredTopIps(application))
+    val discoveredTopIpsByPreset = _discoveredTopIpsByPreset.asStateFlow()
 
     // Dialog state for server URL
     private val _showServerDialog = MutableStateFlow(false)
@@ -190,6 +201,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             else -> savedReport
         }
         GameLagSessionBus.seedSavedReport(bestSaved)
+        viewModelScope.launch {
+            GameLagSessionBus.phase.collect {
+                val map = configRepo.loadAllDiscoveredTopServers(application)
+                _discoveredTopServersByPreset.value = map
+                _discoveredTopIpsByPreset.value = map.mapValues { it.value.ip }
+            }
+        }
 
         // Start auto-refresh loops
         startDashboardLoop()
@@ -595,23 +613,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- Game Mode Lag Monitor Controls ---
-    fun startGameLagMonitoring(targetName: String, targetHost: String) {
+    // --- Game Mode Lag Monitor + Per-App VPN Traffic Capture Controls ---
+    fun prepareVpnPermissionIntent(context: Context): Intent? {
+        return try {
+            VpnService.prepare(context)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun startGameLagMonitoring(
+        targetName: String,
+        targetHost: String,
+        presetId: String = "",
+        isCustomHost: Boolean = false,
+        capturePackageName: String? = null,
+        unavailableNote: String? = null
+    ) {
         val app = getApplication<Application>()
-        val intent = Intent(app, GameLagMonitorService::class.java).apply {
+        GameLagSessionBus.clearDetectedServerIps()
+        GameLagSessionBus.setCaptureUnavailableNote(unavailableNote)
+
+        val monitorIntent = Intent(app, GameLagMonitorService::class.java).apply {
             action = GameLagMonitorService.ACTION_START
             putExtra(GameLagMonitorService.EXTRA_TARGET_NAME, targetName)
             putExtra(GameLagMonitorService.EXTRA_TARGET_HOST, targetHost)
+            putExtra(GameLagMonitorService.EXTRA_PRESET_ID, presetId)
+            putExtra(GameLagMonitorService.EXTRA_IS_CUSTOM_HOST, isCustomHost)
         }
         try {
-            ContextCompat.startForegroundService(app, intent)
+            ContextCompat.startForegroundService(app, monitorIntent)
         } catch (_: Exception) {
             GameLagSessionBus.resetToIdle()
+            return
+        }
+
+        if (!capturePackageName.isNullOrBlank()) {
+            val vpnIntent = Intent(app, GameTrafficCaptureService::class.java).apply {
+                action = GameTrafficCaptureService.ACTION_START
+                putExtra(GameTrafficCaptureService.EXTRA_TARGET_PACKAGE, capturePackageName)
+            }
+            try {
+                app.startService(vpnIntent)
+            } catch (_: Exception) {
+                GameLagSessionBus.setCaptureUnavailableNote("Live server detection unavailable for this title/permission")
+            }
         }
     }
 
     fun stopGameLagMonitoring() {
         val app = getApplication<Application>()
+        try {
+            app.startService(
+                Intent(app, GameTrafficCaptureService::class.java).apply {
+                    action = GameTrafficCaptureService.ACTION_STOP
+                }
+            )
+        } catch (_: Exception) {}
+
         val intent = Intent(app, GameLagMonitorService::class.java).apply {
             action = GameLagMonitorService.ACTION_STOP
         }
@@ -624,6 +683,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resetGameLagToIdle() {
         GameLagSessionBus.resetToIdle()
+        val map = configRepo.loadAllDiscoveredTopServers(getApplication())
+        _discoveredTopServersByPreset.value = map
+        _discoveredTopIpsByPreset.value = map.mapValues { it.value.ip }
+    }
+
+    fun clearDiscoveredServerForPreset(presetId: String) {
+        val app = getApplication<Application>()
+        configRepo.clearDiscoveredServersForPreset(app, presetId)
+        val map = configRepo.loadAllDiscoveredTopServers(app)
+        _discoveredTopServersByPreset.value = map
+        _discoveredTopIpsByPreset.value = map.mapValues { it.value.ip }
     }
 
     fun viewLastSavedGameLagReport() {

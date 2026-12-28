@@ -23,10 +23,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import android.app.Activity
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.material.icons.filled.BatteryAlert
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -51,15 +61,23 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
+import com.example.gamelag.DetectedServerIp
+import com.example.gamelag.GameCaptureDebugLog
 import com.example.gamelag.GameLagDiagnosisEngine
 import com.example.gamelag.GameLagLiveStats
 import com.example.gamelag.GameLagPhase
@@ -67,7 +85,12 @@ import com.example.gamelag.GameLagReport
 import com.example.gamelag.GameLagReportImageGenerator
 import com.example.gamelag.GameLagVerdict
 import com.example.gamelag.PrimitiveTelemetryRingBuffer
+import com.example.gamelag.ServerFlowRole
+import com.example.gamelag.VpnRelayDiagnostics
+import com.example.gamelag.classifyServerFlow
 import com.example.gamelag.defaultGameServerPresets
+import com.example.gamelag.matchServerScore
+import com.example.gamelag.resolveInstalledPackage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -89,8 +112,21 @@ fun GameLagScreen(
     analysisStatus: String,
     report: GameLagReport?,
     lastSavedReport: GameLagReport?,
+    detectedServerIps: List<DetectedServerIp>,
+    captureUnavailableNote: String?,
+    vpnDiagnostics: VpnRelayDiagnostics? = null,
+    discoveredTopServersByPreset: Map<String, DetectedServerIp>,
     language: AppLanguage,
-    onStartMonitoring: (targetName: String, targetHost: String) -> Unit,
+    onPrepareVpnPermission: (android.content.Context) -> Intent?,
+    onStartMonitoring: (
+        targetName: String,
+        targetHost: String,
+        presetId: String,
+        isCustomHost: Boolean,
+        capturePackageName: String?,
+        unavailableNote: String?
+    ) -> Unit,
+    onClearDiscoveredServer: (presetId: String) -> Unit,
     onStopMonitoring: () -> Unit,
     onResetToIdle: () -> Unit,
     onViewSavedReport: () -> Unit
@@ -100,6 +136,7 @@ fun GameLagScreen(
     val presets = remember { defaultGameServerPresets() }
     var selectedPresetId by remember { mutableStateOf(presets.first().id) }
     var customHost by remember { mutableStateOf("") }
+    var showDebugLogsDialog by remember { mutableStateOf(false) }
 
     var isIgnoringBatteryOpt by remember {
         mutableStateOf(checkIgnoringBatteryOptimizations(context))
@@ -116,18 +153,110 @@ fun GameLagScreen(
     }
 
     val activePreset = presets.firstOrNull { it.id == selectedPresetId } ?: presets.first()
+    val isCustomHost = customHost.trim().isNotEmpty()
     val effectiveHost = customHost.trim().ifEmpty { activePreset.host }
-    val effectiveName = if (customHost.trim().isNotEmpty()) {
+    val effectiveName = if (isCustomHost) {
         customHost.trim().substringBefore("/").take(22)
     } else {
         activePreset.name
+    }
+
+    // Pending capture args while VPN consent dialog is open
+    var pendingCapturePkg by remember { mutableStateOf<String?>(null) }
+
+    val vpnPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val pkgToCapture = pendingCapturePkg
+        pendingCapturePkg = null
+        if (result.resultCode == Activity.RESULT_OK && !pkgToCapture.isNullOrBlank()) {
+            onStartMonitoring(
+                effectiveName,
+                effectiveHost,
+                activePreset.id,
+                isCustomHost,
+                pkgToCapture,
+                null
+            )
+        } else {
+            // Permission denied: gracefully fall back to candidateHosts/hostname monitoring
+            onStartMonitoring(
+                effectiveName,
+                effectiveHost,
+                activePreset.id,
+                isCustomHost,
+                null,
+                "permission_denied"
+            )
+        }
+    }
+
+    val continueWithVpnAndStart = {
+        if (isCustomHost) {
+            onStartMonitoring(
+                effectiveName,
+                effectiveHost,
+                "",
+                true,
+                null,
+                "custom_host"
+            )
+        } else if (activePreset.packageName == null) {
+            onStartMonitoring(
+                effectiveName,
+                effectiveHost,
+                activePreset.id,
+                false,
+                null,
+                "title_unavailable"
+            )
+        } else {
+            val installedPkg = activePreset.resolveInstalledPackage(context)
+            if (installedPkg == null) {
+                onStartMonitoring(
+                    effectiveName,
+                    effectiveHost,
+                    activePreset.id,
+                    false,
+                    null,
+                    "app_not_installed"
+                )
+            } else {
+                val prepareIntent = onPrepareVpnPermission(context)
+                if (prepareIntent == null) {
+                    onStartMonitoring(
+                        effectiveName,
+                        effectiveHost,
+                        activePreset.id,
+                        false,
+                        installedPkg,
+                        null
+                    )
+                } else {
+                    pendingCapturePkg = installedPkg
+                    try {
+                        vpnPermissionLauncher.launch(prepareIntent)
+                    } catch (_: Exception) {
+                        pendingCapturePkg = null
+                        onStartMonitoring(
+                            effectiveName,
+                            effectiveHost,
+                            activePreset.id,
+                            false,
+                            null,
+                            "permission_denied"
+                        )
+                    }
+                }
+            }
+        }
     }
 
     // Request POST_NOTIFICATIONS on Android 13+, never blocking start if denied
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) {
-        onStartMonitoring(effectiveName, effectiveHost)
+        continueWithVpnAndStart()
     }
 
     val launchStartFlow = {
@@ -137,12 +266,12 @@ fun GameLagScreen(
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
             if (granted) {
-                onStartMonitoring(effectiveName, effectiveHost)
+                continueWithVpnAndStart()
             } else {
                 notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         } else {
-            onStartMonitoring(effectiveName, effectiveHost)
+            continueWithVpnAndStart()
         }
     }
 
@@ -157,6 +286,9 @@ fun GameLagScreen(
             GameLagPhase.IDLE -> IdleContent(
                 presets = presets,
                 selectedPresetId = selectedPresetId,
+                activePreset = activePreset,
+                discoveredTopServersByPreset = discoveredTopServersByPreset,
+                onClearDiscoveredServer = onClearDiscoveredServer,
                 onSelectPreset = {
                     selectedPresetId = it
                     customHost = ""
@@ -175,13 +307,18 @@ fun GameLagScreen(
                     } catch (_: Exception) {}
                 },
                 onStartClick = launchStartFlow,
-                onViewSavedReport = onViewSavedReport
+                onViewSavedReport = onViewSavedReport,
+                onOpenDebugLogs = { showDebugLogsDialog = true }
             )
 
             GameLagPhase.MONITORING -> MonitoringContent(
                 liveStats = liveStats,
+                detectedServerIps = detectedServerIps,
+                captureUnavailableNote = captureUnavailableNote,
+                vpnDiagnostics = vpnDiagnostics,
                 language = language,
-                onStopClick = onStopMonitoring
+                onStopClick = onStopMonitoring,
+                onOpenDebugLogs = { showDebugLogsDialog = true }
             )
 
             GameLagPhase.ANALYZING -> AnalyzingContent(
@@ -204,12 +341,21 @@ fun GameLagScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
     }
+
+    if (showDebugLogsDialog && (phase == GameLagPhase.IDLE || phase == GameLagPhase.MONITORING)) {
+        GameCaptureDebugLogDialog(
+            onDismiss = { showDebugLogsDialog = false }
+        )
+    }
 }
 
 @Composable
 private fun IdleContent(
     presets: List<com.example.gamelag.GameServerPreset>,
     selectedPresetId: String,
+    activePreset: com.example.gamelag.GameServerPreset,
+    discoveredTopServersByPreset: Map<String, DetectedServerIp>,
+    onClearDiscoveredServer: (String) -> Unit,
     onSelectPreset: (String) -> Unit,
     customHost: String,
     onCustomHostChange: (String) -> Unit,
@@ -218,7 +364,8 @@ private fun IdleContent(
     language: AppLanguage,
     onOpenBatterySettings: () -> Unit,
     onStartClick: () -> Unit,
-    onViewSavedReport: () -> Unit
+    onViewSavedReport: () -> Unit,
+    onOpenDebugLogs: () -> Unit
 ) {
     // Header card
     CardContainer(backgroundColor = AppColors.surface) {
@@ -254,6 +401,17 @@ private fun IdleContent(
                     fontSize = 12.sp,
                     color = AppColors.inkSoft,
                     lineHeight = 16.sp
+                )
+            }
+            IconButton(
+                onClick = onOpenDebugLogs,
+                modifier = Modifier.testTag("game_lag_debug_logs_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.BugReport,
+                    contentDescription = "Debug Logs",
+                    tint = AppColors.inkMuted,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -361,6 +519,107 @@ private fun IdleContent(
                             maxLines = 1
                         )
                     }
+                }
+            }
+        }
+
+        val savedTopServer = discoveredTopServersByPreset[activePreset.id]
+        if (customHost.isBlank() && activePreset.packageName == null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(AppColors.surfaceAlt)
+                    .border(1.dp, AppColors.border, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Info,
+                    contentDescription = Translations.tr("valorantNoAndroidPkgNote", language),
+                    tint = AppColors.inkMuted,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = Translations.tr("valorantNoAndroidPkgNote", language),
+                    fontSize = 11.sp,
+                    color = AppColors.inkSoft,
+                    lineHeight = 14.sp
+                )
+            }
+        } else if (customHost.isBlank() && savedTopServer != null) {
+            val role = classifyServerFlow(savedTopServer)
+            val isRealMatch = role == ServerFlowRole.MATCH_UDP
+            val isGameTcp = role == ServerFlowRole.GAME_TCP
+            val bg = when {
+                isRealMatch -> AppColors.greenSoft
+                isGameTcp -> AppColors.blueSoft
+                else -> AppColors.yellowSoft
+            }
+            val border = when {
+                isRealMatch -> AppColors.greenSoftBorder
+                isGameTcp -> AppColors.blueSoftBorder
+                else -> AppColors.yellowSoftBorder
+            }
+            val accent = when {
+                isRealMatch -> AppColors.greenDark
+                isGameTcp -> AppColors.blue
+                else -> Color(0xFFB45309)
+            }
+            val roleLabel = when {
+                isRealMatch -> if (language == AppLanguage.BN) "ম্যাচ সার্ভার (UDP)" else "Match Server (UDP)"
+                isGameTcp -> if (language == AppLanguage.BN) "গেম সার্ভার (TCP)" else "Game Server (TCP)"
+                else -> if (language == AppLanguage.BN) "শুধু CDN পাওয়া গেছে — ম্যাচ খেলুন" else "CDN only so far — play a match"
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(bg)
+                    .border(1.dp, border, RoundedCornerShape(10.dp))
+                    .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
+            ) {
+                Icon(
+                    imageVector = if (isRealMatch) Icons.Default.CheckCircle else Icons.Default.Dns,
+                    contentDescription = roleLabel,
+                    tint = accent,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = roleLabel,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accent,
+                        maxLines = 1
+                    )
+                    val pktTotal = savedTopServer.packetsSent + savedTopServer.packetsReceived
+                    val pktText = if (pktTotal > 0L) " • $pktTotal pkts" else ""
+                    Text(
+                        text = "${savedTopServer.ip}:${savedTopServer.port}$pktText",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = AppColors.ink
+                    )
+                }
+                IconButton(
+                    onClick = { onClearDiscoveredServer(activePreset.id) },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("game_lag_clear_saved_ip_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = if (language == AppLanguage.BN) "সেভ করা IP মুছুন" else "Clear saved IP",
+                        tint = accent,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
@@ -514,8 +773,12 @@ private fun IdleContent(
 @Composable
 private fun MonitoringContent(
     liveStats: GameLagLiveStats,
+    detectedServerIps: List<DetectedServerIp>,
+    captureUnavailableNote: String?,
+    vpnDiagnostics: VpnRelayDiagnostics?,
     language: AppLanguage,
-    onStopClick: () -> Unit
+    onStopClick: () -> Unit,
+    onOpenDebugLogs: () -> Unit
 ) {
     // Active timer header card
     CardContainer(backgroundColor = AppColors.primarySoft) {
@@ -553,18 +816,53 @@ private fun MonitoringContent(
                     )
                 }
             }
-            Surface(
-                shape = RoundedCornerShape(AppRadius.pill),
-                color = AppColors.surface,
-                border = BorderStroke(1.dp, AppColors.primarySoftBorder)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Text(
-                    text = GameLagDiagnosisEngine.formatDuration(liveStats.elapsedSeconds),
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = AppColors.primary,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                )
+                IconButton(
+                    onClick = onStopClick,
+                    modifier = Modifier.testTag("game_lag_header_stop_button")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(AppColors.red)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Stop,
+                            contentDescription = Translations.tr("stopAndReport", language),
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onOpenDebugLogs,
+                    modifier = Modifier.testTag("game_lag_debug_logs_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.BugReport,
+                        contentDescription = "Debug Logs",
+                        tint = AppColors.inkSoft,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(AppRadius.pill),
+                    color = AppColors.surface,
+                    border = BorderStroke(1.dp, AppColors.primarySoftBorder)
+                ) {
+                    Text(
+                        text = GameLagDiagnosisEngine.formatDuration(liveStats.elapsedSeconds),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = AppColors.primary,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
             }
         }
 
@@ -576,9 +874,28 @@ private fun MonitoringContent(
             lineHeight = 16.sp
         )
 
-        if (liveStats.isTcpFallback || liveStats.latestWifiRssiDbm != PrimitiveTelemetryRingBuffer.RSSI_UNAVAILABLE) {
+        if (liveStats.lockedMatchServer != null || liveStats.isTargetIcmpBlocked || liveStats.isTcpFallback || liveStats.latestWifiRssiDbm != PrimitiveTelemetryRingBuffer.RSSI_UNAVAILABLE) {
             Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                liveStats.lockedMatchServer?.let { locked ->
+                    SmallInfoBadge(
+                        icon = Icons.Default.CheckCircle,
+                        text = "MATCH ${locked.ip}:${locked.port}",
+                        tint = AppColors.greenDark,
+                        bg = AppColors.greenSoft
+                    )
+                }
+                if (liveStats.isTargetIcmpBlocked) {
+                    SmallInfoBadge(
+                        icon = Icons.Default.Info,
+                        text = if (language == AppLanguage.BN) "সার্ভার পিং ব্লকড" else "ICMP filtered",
+                        tint = Color(0xFFB45309),
+                        bg = AppColors.yellowSoft
+                    )
+                }
                 if (liveStats.latestWifiRssiDbm != PrimitiveTelemetryRingBuffer.RSSI_UNAVAILABLE) {
                     SmallInfoBadge(
                         icon = Icons.Default.Wifi,
@@ -662,6 +979,14 @@ private fun MonitoringContent(
             accent = tempColor
         )
     }
+
+    // Collapsible Detected Game Servers card below the 4 live metric tiles
+    DetectedServersLiveCard(
+        detectedServerIps = detectedServerIps,
+        captureUnavailableNote = captureUnavailableNote,
+        vpnDiagnostics = vpnDiagnostics,
+        language = language
+    )
 
     // Dual-line live chart
     LiveLineChart(
@@ -818,6 +1143,12 @@ private fun ReportReadyContent(
             }
         }
     }
+
+    // Detected Server IPs summary card near the report/bottleneck callout
+    DetectedServersReportCard(
+        detectedServerIps = report.detectedServerIps,
+        language = language
+    )
 
     // 3-Button Row matching Diagnostic Report: Save, Open, Share
     Row(
@@ -1023,6 +1354,387 @@ private fun ReportReadyContent(
             fontSize = 14.sp,
             fontWeight = FontWeight.Bold
         )
+    }
+}
+
+@Composable
+private fun DetectedServersLiveCard(
+    detectedServerIps: List<DetectedServerIp>,
+    captureUnavailableNote: String?,
+    vpnDiagnostics: VpnRelayDiagnostics?,
+    language: AppLanguage
+) {
+    val isUnavailable = captureUnavailableNote != null
+    var expanded by remember(isUnavailable) { mutableStateOf(!isUnavailable) }
+
+    val noteText = when (captureUnavailableNote) {
+        "title_unavailable" -> Translations.tr("liveDetectionUnavailableNote", language)
+        "permission_denied" -> Translations.tr("liveDetectionUnavailableNote", language)
+        "app_not_installed" -> Translations.tr("gameAppNotInstalledNote", language)
+        "custom_host" -> Translations.tr("liveDetectionUnavailableNote", language)
+        else -> captureUnavailableNote ?: Translations.tr("liveDetectionUnavailableNote", language)
+    }
+
+    CardContainer(backgroundColor = AppColors.surface) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable { expanded = !expanded }
+                .testTag("game_lag_detected_servers_toggle")
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Dns,
+                    contentDescription = Translations.tr("detectedGameServersTitle", language),
+                    tint = if (isUnavailable) AppColors.inkMuted else AppColors.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = Translations.tr("detectedGameServersTitle", language),
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppColors.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!isUnavailable && detectedServerIps.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(AppRadius.pill))
+                            .background(AppColors.primarySoft)
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "${detectedServerIps.size}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AppColors.primary
+                        )
+                    }
+                }
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = if (expanded) "Collapse" else "Expand",
+                tint = AppColors.inkMuted,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        if (isUnavailable && !expanded) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = noteText,
+                fontSize = 11.5.sp,
+                color = AppColors.inkMuted,
+                lineHeight = 15.sp
+            )
+        }
+
+        AnimatedVisibility(visible = expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (isUnavailable) {
+                    Text(
+                        text = noteText,
+                        fontSize = 12.sp,
+                        color = AppColors.inkMuted,
+                        lineHeight = 16.sp
+                    )
+                } else if (detectedServerIps.isEmpty()) {
+                    Text(
+                        text = Translations.tr("waitingForGameTraffic", language),
+                        fontSize = 12.sp,
+                        color = AppColors.inkSoft,
+                        lineHeight = 16.sp
+                    )
+                } else {
+                    GroupedDetectedServerList(
+                        servers = detectedServerIps,
+                        language = language,
+                        maxGameRows = 6,
+                        maxCdnRows = 4
+                    )
+                }
+
+                if (!isUnavailable && vpnDiagnostics != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    VpnDiagnosticsStrip(diag = vpnDiagnostics)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VpnDiagnosticsStrip(diag: VpnRelayDiagnostics) {
+    val hasError = diag.lastError.isNotBlank() || diag.tcpFail > 0L || diag.protectFailures > 0L || diag.tunDrops > 0L
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("game_lag_vpn_diag_strip"),
+        shape = RoundedCornerShape(10.dp),
+        color = if (hasError) AppColors.yellowSoft else AppColors.surfaceAlt,
+        border = BorderStroke(
+            1.dp,
+            if (hasError) AppColors.yellowSoftBorder else AppColors.border
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = "VPN ${diag.activePackage.ifBlank { "-" }} • DNS: ${diag.dnsServers.ifBlank { "-" }}",
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.SemiBold,
+                color = AppColors.inkSoft,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "TUN rx:${diag.tunRxPackets} tx:${diag.tunTxPackets} • TCP ${diag.tcpOk}ok/${diag.tcpFail}err • UDP ↑${diag.udpTx}/↓${diag.udpRx} • DNS ↑${diag.dnsTx}/↓${diag.dnsRx} • drop:${diag.tunDrops}",
+                fontSize = 9.5.sp,
+                fontFamily = FontFamily.Monospace,
+                color = AppColors.inkMuted,
+                lineHeight = 13.sp
+            )
+            if (diag.protectFailures > 0L || diag.ipv4FragmentsDropped > 0L) {
+                Text(
+                    text = "protectFail:${diag.protectFailures} • fragDrop:${diag.ipv4FragmentsDropped}",
+                    fontSize = 9.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = Color(0xFFB45309)
+                )
+            }
+            if (diag.lastError.isNotBlank()) {
+                Text(
+                    text = "ERR: ${diag.lastError}",
+                    fontSize = 9.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.red,
+                    lineHeight = 13.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetectedServersReportCard(
+    detectedServerIps: List<DetectedServerIp>,
+    language: AppLanguage
+) {
+    CardContainer(backgroundColor = AppColors.surface) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Dns,
+                contentDescription = Translations.tr("detectedServerIpsReportTitle", language),
+                tint = AppColors.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = Translations.tr("detectedServerIpsReportTitle", language),
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = AppColors.ink
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        if (detectedServerIps.isEmpty()) {
+            Text(
+                text = Translations.tr("noServerIpsCaptured", language),
+                fontSize = 12.sp,
+                color = AppColors.inkMuted,
+                lineHeight = 16.sp
+            )
+        } else {
+            GroupedDetectedServerList(
+                servers = detectedServerIps,
+                language = language,
+                maxGameRows = 8,
+                maxCdnRows = 4
+            )
+        }
+    }
+}
+
+@Composable
+private fun GroupedDetectedServerList(
+    servers: List<DetectedServerIp>,
+    language: AppLanguage,
+    maxGameRows: Int,
+    maxCdnRows: Int
+) {
+    val sorted = remember(servers) { servers.sortedByDescending { it.matchServerScore() } }
+    val matchServers = sorted.filter {
+        val role = classifyServerFlow(it)
+        role == ServerFlowRole.MATCH_UDP || role == ServerFlowRole.GAME_TCP
+    }
+    val cdnServers = sorted.filter { classifyServerFlow(it) == ServerFlowRole.WEB_CDN }
+    var showCdn by remember { mutableStateOf(matchServers.isEmpty()) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (matchServers.isNotEmpty()) {
+            Text(
+                text = if (language == AppLanguage.BN) "আসল গেম / ম্যাচ সার্ভার (UDP ও কাস্টম পোর্ট)" else "Real Game / Match Servers (UDP & Game Ports)",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = AppColors.greenDark
+            )
+            matchServers.take(maxGameRows).forEach { server ->
+                DetectedServerRow(server = server)
+            }
+        } else if (cdnServers.isNotEmpty()) {
+            Text(
+                text = if (language == AppLanguage.BN) "এখনো ম্যাচ UDP পাওয়া যায়নি (নিচে শুধু CDN/Lobby)" else "No match UDP yet (only CDN/Lobby traffic below)",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFFB45309)
+            )
+        }
+
+        if (cdnServers.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 40.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { showCdn = !showCdn }
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (language == AppLanguage.BN) {
+                        "অন্যান্য / CDN ট্রাফিক (Port 80/443) • ${cdnServers.size}"
+                    } else {
+                        "Other / CDN Traffic (Port 80/443) • ${cdnServers.size}"
+                    },
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.inkMuted
+                )
+                Icon(
+                    imageVector = if (showCdn) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = null,
+                    tint = AppColors.inkMuted,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            AnimatedVisibility(visible = showCdn) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    cdnServers.take(maxCdnRows).forEach { server ->
+                        DetectedServerRow(server = server)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetectedServerRow(server: DetectedServerIp) {
+    val role = classifyServerFlow(server)
+    val (badgeLabel, badgeBg, badgeColor) = when (role) {
+        ServerFlowRole.MATCH_UDP -> Triple("MATCH", AppColors.greenSoft, AppColors.greenDark)
+        ServerFlowRole.GAME_TCP -> Triple("GAME TCP", AppColors.blueSoft, AppColors.blue)
+        ServerFlowRole.WEB_CDN -> Triple("CDN ${server.protocol}", AppColors.surface, AppColors.inkMuted)
+    }
+    val totalBytes = server.bytesSent + server.bytesReceived
+    val totalPkts = server.packetsSent + server.packetsReceived
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = if (role == ServerFlowRole.MATCH_UDP) AppColors.greenSoft.copy(alpha = 0.45f) else AppColors.surfaceAlt,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (role == ServerFlowRole.MATCH_UDP) AppColors.greenSoftBorder else AppColors.border
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(badgeBg)
+                            .border(
+                                width = 0.6.dp,
+                                color = if (role == ServerFlowRole.WEB_CDN) AppColors.border else badgeColor.copy(alpha = 0.25f),
+                                shape = RoundedCornerShape(6.dp)
+                            )
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = badgeLabel,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = badgeColor
+                        )
+                    }
+                    Text(
+                        text = "${server.ip}:${server.port}",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppColors.ink
+                    )
+                }
+                if (totalPkts > 0L) {
+                    Text(
+                        text = "↑${server.packetsSent} ↓${server.packetsReceived} pkts  •  ${formatByteCount(server.bytesSent)}↑ ${formatByteCount(server.bytesReceived)}↓",
+                        fontSize = 10.sp,
+                        color = AppColors.inkMuted
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = formatByteCount(totalBytes),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (role == ServerFlowRole.MATCH_UDP) AppColors.greenDark else AppColors.inkSoft,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+private fun formatByteCount(bytes: Long): String {
+    return when {
+        bytes >= 1024L * 1024L -> "${"%.1f".format(Locale.US, bytes / (1024.0 * 1024.0))} MB"
+        bytes >= 1024L -> "${"%.1f".format(Locale.US, bytes / 1024.0)} KB"
+        else -> "$bytes B"
     }
 }
 
@@ -1277,3 +1989,210 @@ private fun manufacturerBatteryTip(lang: AppLanguage): String {
         }
     }
 }
+
+@Composable
+private fun GameCaptureDebugLogDialog(
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val lines by GameCaptureDebugLog.lines.collectAsState()
+    val yamlConfig by GameCaptureDebugLog.yamlConfig.collectAsState()
+    val nativeEngineLog by GameCaptureDebugLog.nativeEngineLog.collectAsState()
+    val lastStackTrace by GameCaptureDebugLog.lastExceptionStackTrace.collectAsState()
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = AppColors.bg
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = AppSpacing.md, vertical = AppSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Header bar
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.BugReport,
+                            contentDescription = "Debug Logs",
+                            tint = AppColors.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "Debug Logs",
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AppColors.ink
+                            )
+                            Text(
+                                text = "${lines.size} log lines • hev-socks5-tunnel",
+                                fontSize = 11.sp,
+                                color = AppColors.inkMuted
+                            )
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { GameCaptureDebugLog.clear() },
+                            modifier = Modifier.testTag("debug_logs_clear_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = "Clear logs",
+                                tint = AppColors.inkSoft,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                val combined = GameCaptureDebugLog.buildCopyAllText()
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("GameCapture Debug Logs", combined))
+                                Toast.makeText(context, "Copied all debug logs", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("debug_logs_copy_all_button"),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(AppRadius.pill),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AppColors.primary,
+                                contentColor = Color.White
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Copy All",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("debug_logs_close_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close debug logs",
+                                tint = AppColors.ink
+                            )
+                        }
+                    }
+                }
+
+                // Scrollable monospace sections
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    DebugMonoSection(
+                        title = "Rolling Logs (newest first, ${lines.size})",
+                        content = if (lines.isEmpty()) "(no log lines yet — start monitoring first)" else lines.joinToString("\n"),
+                        maxHeightDp = 240
+                    )
+                    DebugMonoSection(
+                        title = "hev-socks5-tunnel YAML Config",
+                        content = yamlConfig.ifBlank { "(no YAML config captured yet)" },
+                        maxHeightDp = 200
+                    )
+                    DebugMonoSection(
+                        title = "Native hev-socks5-tunnel Log (hev_native.log)",
+                        content = nativeEngineLog.ifBlank { "(empty — no native log lines yet)" },
+                        maxHeightDp = 180
+                    )
+                    if (lastStackTrace.isNotBlank()) {
+                        DebugMonoSection(
+                            title = "Last Exception Stack Trace",
+                            content = lastStackTrace,
+                            maxHeightDp = 220,
+                            borderColor = AppColors.red
+                        )
+                    } else {
+                        DebugMonoSection(
+                            title = "Last Exception Stack Trace",
+                            content = "(no exception captured)",
+                            maxHeightDp = 80
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DebugMonoSection(
+    title: String,
+    content: String,
+    maxHeightDp: Int,
+    borderColor: Color = AppColors.border
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(AppRadius.md),
+        color = AppColors.surface,
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = title,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = AppColors.ink
+            )
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp, max = maxHeightDp.dp),
+                shape = RoundedCornerShape(8.dp),
+                color = AppColors.surfaceAlt
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .horizontalScroll(rememberScrollState())
+                        .padding(8.dp)
+                ) {
+                    Text(
+                        text = content,
+                        fontSize = 10.5.sp,
+                        lineHeight = 14.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = AppColors.inkSoft
+                    )
+                }
+            }
+        }
+    }
+}
+

@@ -328,8 +328,8 @@ object Translations {
             AppLanguage.EN to "No significant spikes, packet loss, or device throttling detected."
         ),
         "tipRouter" to mapOf(
-            AppLanguage.BN to "রাউটারের কাছে আসুন, ৫ GHz ব্যবহার করুন বা রাউটার রিস্টার্ট করুন।",
-            AppLanguage.EN to "Move closer to the router, switch to 5 GHz, or reboot your router."
+            AppLanguage.BN to "রাউটারের কাছে আসুন, চ্যানেল বা লোড চেক করুন অথবা রাউটার রিস্টার্ট করুন।",
+            AppLanguage.EN to "Move closer to the router, check channel/load, or reboot your router."
         ),
         "tipIsp" to mapOf(
             AppLanguage.BN to "আপনার ISP-কে নিচের শেয়ারেবল রিপোর্ট ও বটলনেক হপটি পাঠান।",
@@ -346,6 +346,38 @@ object Translations {
         "tipMulti" to mapOf(
             AppLanguage.BN to "নেটওয়ার্ক ও ফোনের তাপ/RAM দুটোতেই চাপ রয়েছে — দুটোই ঠিক করুন।",
             AppLanguage.EN to "Both network instability and phone heat/RAM pressure were detected."
+        ),
+        "detectedGameServersTitle" to mapOf(
+            AppLanguage.BN to "শনাক্তকৃত গেম সার্ভার",
+            AppLanguage.EN to "Detected Game Servers"
+        ),
+        "detectedServerIpsReportTitle" to mapOf(
+            AppLanguage.BN to "শনাক্তকৃত সার্ভার IP সমূহ",
+            AppLanguage.EN to "Detected Server IPs"
+        ),
+        "liveDetectionUnavailableNote" to mapOf(
+            AppLanguage.BN to "এই গেম বা পারমিশনের জন্য লাইভ সার্ভার শনাক্তকরণ অনুপলব্ধ",
+            AppLanguage.EN to "Live server detection unavailable for this title/permission"
+        ),
+        "valorantNoAndroidPkgNote" to mapOf(
+            AppLanguage.BN to "এই গেমের Android অ্যাপ না থাকায় লাইভ IP শনাক্তকরণ পাওয়া যাবে না — হোস্টনেম দিয়ে পিং চলবে।",
+            AppLanguage.EN to "Live IP detection isn't available for this title — continuing with hostname-based pinging."
+        ),
+        "gameAppNotInstalledNote" to mapOf(
+            AppLanguage.BN to "গেমটি এই ফোনে ইনস্টল করা নেই — ফলব্যাক সার্ভার দিয়ে পিং চলবে।",
+            AppLanguage.EN to "Game app not installed — using fallback regional servers."
+        ),
+        "waitingForGameTraffic" to mapOf(
+            AppLanguage.BN to "লাইভ সার্ভার IP দেখতে গেমটি খুলে ম্যাচ শুরু করুন…",
+            AppLanguage.EN to "Open the game and play to detect live server IPs…"
+        ),
+        "noServerIpsCaptured" to mapOf(
+            AppLanguage.BN to "এই সেশনে কোনো লাইভ গেম সার্ভার IP ক্যাপচার হয়নি।",
+            AppLanguage.EN to "No live game server IPs were captured in this session."
+        ),
+        "savedRealIpLabel" to mapOf(
+            AppLanguage.BN to "সংরক্ষিত রিয়েল IP (পরবর্তী সেশনে ব্যবহৃত হবে):",
+            AppLanguage.EN to "Saved real IP (preferred next session):"
         )
     )
 

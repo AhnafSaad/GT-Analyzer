@@ -32,7 +32,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -48,8 +50,10 @@ class GameLagMonitorService : Service() {
     private val isStopping = AtomicBoolean(false)
 
     private var monitorJob: Job? = null
+    private var activePresetId: String = ""
+    private var isCustomHostSession: Boolean = false
     private var activeTargetName: String = "Free Fire"
-    private var activeTargetHost: String = "sg.freefiremobile.com"
+    private var activeTargetHost: String = "ec2.ap-southeast-1.amazonaws.com"
     private var activeGatewayIp: String = "192.168.0.1"
     private var startTimeMs: Long = 0L
     private var useTcpFallbackForTarget: Boolean = false
@@ -114,6 +118,8 @@ class GameLagMonitorService : Service() {
                 isStopping.set(false)
                 val targetName = intent.getStringExtra(EXTRA_TARGET_NAME)?.trim().orEmpty().ifEmpty { "Game Server" }
                 val rawHost = intent.getStringExtra(EXTRA_TARGET_HOST)?.trim().orEmpty()
+                activePresetId = intent.getStringExtra(EXTRA_PRESET_ID)?.trim().orEmpty()
+                isCustomHostSession = intent.getBooleanExtra(EXTRA_IS_CUSTOM_HOST, false)
                 activeTargetName = targetName
                 activeTargetHost = GameLagDiagnosisEngine.sanitizeHost(rawHost, fallback = "1.1.1.1")
                 activeGatewayIp = NetworkUtils.getDefaultGateway(this)
@@ -162,26 +168,102 @@ class GameLagMonitorService : Service() {
         monitorJob?.cancel()
         monitorJob = serviceScope.launch {
             try {
-                // Resolve target domain to IPv4 once so per-tick probes never hang on DNS
-                val probeHost = withTimeoutOrNull(2500L) {
-                    GameLagDiagnosisEngine.resolveToIpv4(activeTargetHost)
-                } ?: activeTargetHost
+                // Auto-select target: strictly prefer previously discovered REAL match servers (MATCH_UDP),
+                // then custom-port GAME_TCP, then static candidateHosts.
+                // Never let a port-443 CDN edge (e.g. CloudFront 54.192.x.x) hijack the ping target.
+                val presetMatch = defaultGameServerPresets().firstOrNull {
+                    (activePresetId.isNotBlank() && it.id.equals(activePresetId, ignoreCase = true)) ||
+                        it.name.equals(activeTargetName, ignoreCase = true) ||
+                        it.host.equals(activeTargetHost, ignoreCase = true)
+                }
+                if (activePresetId.isBlank() && presetMatch != null) {
+                    activePresetId = presetMatch.id
+                }
+                val savedServers = if (!isCustomHostSession && activePresetId.isNotBlank()) {
+                    configRepo.loadDiscoveredServersForPreset(this@GameLagMonitorService, activePresetId)
+                } else {
+                    emptyList()
+                }
+                val savedMatchServers = savedServers.filter { classifyServerFlow(it) == ServerFlowRole.MATCH_UDP }
+                val savedGameTcp = savedServers.filter { classifyServerFlow(it) == ServerFlowRole.GAME_TCP }
 
-                // Auto-fallback check on session start for ICMP-blocked targets
-                useTcpFallbackForTarget = withTimeoutOrNull(1800L) {
-                    !GameLagDiagnosisEngine.checkIcmpReachable(probeHost)
-                } ?: true
-                if (useTcpFallbackForTarget) {
-                    Log.i(TAG, "ICMP blocked for $activeTargetHost ($probeHost); using TCP :443 fallback")
+                val fallbackHosts = if (isCustomHostSession) {
+                    listOf(activeTargetHost)
+                } else {
+                    presetMatch?.candidateHosts?.distinct()?.takeIf { it.isNotEmpty() }
+                        ?: listOf(activeTargetHost)
+                }
+
+                var lockedMatchServer: DetectedServerIp? = savedMatchServers.firstOrNull()
+                var probeHost: String
+                if (savedMatchServers.isNotEmpty()) {
+                    // Use the highest-scoring real match server directly instead of picking lowest-RTT CDN
+                    val topMatch = savedMatchServers.first()
+                    activeTargetHost = topMatch.ip
+                    probeHost = topMatch.ip
+                    useTcpFallbackForTarget = false
+                    Log.i(TAG, "Starting on saved REAL MATCH_UDP server for $activeTargetName: ${topMatch.ip}:${topMatch.port}")
+                } else if (savedGameTcp.isNotEmpty()) {
+                    val topTcp = savedGameTcp.first()
+                    activeTargetHost = topTcp.ip
+                    probeHost = topTcp.ip
+                    useTcpFallbackForTarget = false
+                    Log.i(TAG, "Starting on saved GAME_TCP server for $activeTargetName: ${topTcp.ip}:${topTcp.port}")
+                } else {
+                    val (bestHost, bestIp, bestUsedTcp) = selectFastestReachableTarget(fallbackHosts)
+                    activeTargetHost = bestHost
+                    probeHost = bestIp
+                    useTcpFallbackForTarget = bestUsedTcp
+                    Log.i(TAG, "Starting on fallback regional target for $activeTargetName: $bestHost ($probeHost), tcpFallback=$bestUsedTcp")
                 }
 
                 var tick = 0
                 var maxThermalSeen = 0
                 var lastHeadroomThermal = 0
                 var headroomUnsupported = false
+                var consecutiveTargetMisses = 0
 
                 while (isActive && !isStopping.get()) {
                     val tickStart = System.currentTimeMillis()
+
+                    // Live Match Server Lock: as soon as VPN captures a confirmed bidirectional MATCH_UDP
+                    // server for the actual match, lock probing onto that real IP immediately.
+                    if (!isCustomHostSession) {
+                        val liveCaptured = GameLagSessionBus.detectedServerIps.value
+                        val liveMatch = selectBestMatchServer(liveCaptured, requireRealMatchRole = true)
+                        if (liveMatch != null && isLikelyConfirmedMatchServer(liveMatch)) {
+                            val currentLocked = lockedMatchServer
+                            val isNewMatchIp = currentLocked == null ||
+                                currentLocked.ip != liveMatch.ip ||
+                                currentLocked.port != liveMatch.port
+                            val shouldSwitch = when {
+                                currentLocked == null -> true
+                                currentLocked.ip == liveMatch.ip -> {
+                                    lockedMatchServer = liveMatch // refresh live packet/byte counters
+                                    false
+                                }
+                                else -> {
+                                    val oldSilent = (System.currentTimeMillis() - currentLocked.lastSeenMs) > 15_000L
+                                    val newScore = liveMatch.matchServerScore()
+                                    val oldScore = currentLocked.matchServerScore()
+                                    oldSilent || newScore > (oldScore + 50_000L)
+                                }
+                            }
+                            if (shouldSwitch && isNewMatchIp) {
+                                lockedMatchServer = liveMatch
+                                activeTargetHost = liveMatch.ip
+                                probeHost = liveMatch.ip
+                                useTcpFallbackForTarget = false
+                                consecutiveTargetMisses = 0
+                                Log.i(
+                                    TAG,
+                                    "LOCKED LIVE MATCH SERVER: ${liveMatch.ip}:${liveMatch.port} (${liveMatch.protocol}, pkts=${liveMatch.packetsSent + liveMatch.packetsReceived})"
+                                )
+                            } else if (currentLocked != null && currentLocked.ip == liveMatch.ip) {
+                                lockedMatchServer = liveMatch
+                            }
+                        }
+                    }
 
                     // Refresh gateway periodically in case DHCP/network changed
                     if (tick % 15 == 0) {
@@ -212,6 +294,12 @@ class GameLagMonitorService : Service() {
                     if (gameUsedTcp) {
                         useTcpFallbackForTarget = true
                     }
+                    if (gameRtt < 0f) {
+                        consecutiveTargetMisses++
+                    } else {
+                        consecutiveTargetMisses = 0
+                    }
+                    val targetIcmpBlocked = lockedMatchServer != null && consecutiveTargetMisses >= 2
 
                     // Wi-Fi RSSI (zero startScan() calls)
                     val isWifi = cachedIsWifi.get()
@@ -299,7 +387,9 @@ class GameLagMonitorService : Service() {
                             isWifi = isWifi,
                             isTcpFallback = useTcpFallbackForTarget,
                             recentGateway = recent.gatewayRttMs.map { if (it < 0f) -1.0 else it.toDouble() },
-                            recentGame = recent.gameRttMs.map { if (it < 0f) -1.0 else it.toDouble() }
+                            recentGame = recent.gameRttMs.map { if (it < 0f) -1.0 else it.toDouble() },
+                            lockedMatchServer = lockedMatchServer,
+                            isTargetIcmpBlocked = targetIcmpBlocked
                         )
                     )
 
@@ -318,6 +408,7 @@ class GameLagMonitorService : Service() {
                         val targetHostCopy = activeTargetHost
                         val gwCopy = activeGatewayIp
                         val tcpCopy = useTcpFallbackForTarget
+                        val capturedCopy = GameLagSessionBus.detectedServerIps.value
                         launch {
                             try {
                                 val checkpoint = GameLagDiagnosisEngine.analyzeAndBuildReport(
@@ -327,7 +418,8 @@ class GameLagMonitorService : Service() {
                                     gatewayIp = gwCopy,
                                     durationSeconds = elapsedSec,
                                     isTcpFallback = tcpCopy,
-                                    isCheckpoint = true
+                                    isCheckpoint = true,
+                                    detectedServerIps = capturedCopy
                                 )
                                 configRepo.saveGameLagCheckpoint(this@GameLagMonitorService, checkpoint)
                             } catch (e: Exception) {
@@ -349,6 +441,37 @@ class GameLagMonitorService : Service() {
         }
     }
 
+    private suspend fun selectFastestReachableTarget(candidates: List<String>): Triple<String, String, Boolean> {
+        val results = coroutineScope {
+            candidates.map { host ->
+                async {
+                    val ip = withTimeoutOrNull(2000L) {
+                        GameLagDiagnosisEngine.resolveToIpv4(host)
+                    } ?: host
+                    val probe = withTimeoutOrNull(1800L) {
+                        GameLagDiagnosisEngine.probeWithFallback(
+                            host = ip,
+                            preferTcp = false,
+                            timeoutMs = 1000
+                        )
+                    } ?: (PrimitiveTelemetryRingBuffer.RTT_LOSS_SENTINEL to true)
+                    Triple(host, ip, probe)
+                }
+            }.awaitAll()
+        }
+
+        val reachable = results
+            .filter { it.third.first >= 0f }
+            .minByOrNull { it.third.first }
+
+        return if (reachable != null) {
+            Triple(reachable.first, reachable.second, reachable.third.second)
+        } else {
+            val first = results.first()
+            Triple(first.first, first.second, true)
+        }
+    }
+
     private fun stopAndAnalyze() {
         if (!isStopping.compareAndSet(false, true)) return
         monitorJob?.cancel()
@@ -364,14 +487,37 @@ class GameLagMonitorService : Service() {
         }
         val targetNameCopy = activeTargetName
         val targetHostCopy = activeTargetHost
+        val presetIdCopy = activePresetId
+        val isCustomCopy = isCustomHostSession
         val gwCopy = activeGatewayIp
         val tcpCopy = useTcpFallbackForTarget
+        val capturedSnapshotBeforeStop = GameLagSessionBus.detectedServerIps.value
+
+        // Stop per-app VPN capture as well (important when triggered via notification action)
+        stopTrafficCaptureService()
 
         // Update notification during analysis
         notificationManager?.notify(NOTIFICATION_ID, buildNotification("Analyzing session…"))
 
         serviceScope.launch {
             try {
+                // Allow capture service a brief moment to emit final flushed byte counts
+                delay(150L)
+                val latestCaptured = GameLagSessionBus.detectedServerIps.value
+                val finalCaptured = if (latestCaptured.size >= capturedSnapshotBeforeStop.size && latestCaptured.isNotEmpty()) {
+                    latestCaptured
+                } else {
+                    capturedSnapshotBeforeStop
+                }
+
+                if (!isCustomCopy && presetIdCopy.isNotBlank() && finalCaptured.isNotEmpty()) {
+                    configRepo.saveDiscoveredServersForPreset(
+                        this@GameLagMonitorService,
+                        presetIdCopy,
+                        finalCaptured
+                    )
+                }
+
                 val report = GameLagDiagnosisEngine.analyzeAndBuildReport(
                     snapshot = snap,
                     targetName = targetNameCopy,
@@ -380,6 +526,7 @@ class GameLagMonitorService : Service() {
                     durationSeconds = durationSec,
                     isTcpFallback = tcpCopy,
                     isCheckpoint = false,
+                    detectedServerIps = finalCaptured,
                     onStatus = { status ->
                         GameLagSessionBus.setAnalysisStatus(status)
                     }
@@ -529,6 +676,15 @@ class GameLagMonitorService : Service() {
             .build()
     }
 
+    private fun stopTrafficCaptureService() {
+        try {
+            val stopVpn = Intent(this, GameTrafficCaptureService::class.java).apply {
+                action = GameTrafficCaptureService.ACTION_STOP
+            }
+            startService(stopVpn)
+        } catch (_: Exception) {}
+    }
+
     companion object {
         private const val TAG = "GameLagService"
         private const val CHANNEL_ID = "game_lag_monitor_channel"
@@ -539,5 +695,7 @@ class GameLagMonitorService : Service() {
         const val ACTION_STOP = "com.example.gamelag.ACTION_STOP"
         const val EXTRA_TARGET_NAME = "extra_target_name"
         const val EXTRA_TARGET_HOST = "extra_target_host"
+        const val EXTRA_PRESET_ID = "extra_preset_id"
+        const val EXTRA_IS_CUSTOM_HOST = "extra_is_custom_host"
     }
 }

@@ -118,6 +118,10 @@ class MainActivity : ComponentActivity() {
                 val gameLagAnalysisStatus by viewModel.gameLagAnalysisStatus.collectAsStateWithLifecycle()
                 val gameLagReport by viewModel.gameLagReport.collectAsStateWithLifecycle()
                 val gameLagLastSavedReport by viewModel.gameLagLastSavedReport.collectAsStateWithLifecycle()
+                val gameLagDetectedServerIps by viewModel.gameLagDetectedServerIps.collectAsStateWithLifecycle()
+                val gameLagCaptureUnavailableNote by viewModel.gameLagCaptureUnavailableNote.collectAsStateWithLifecycle()
+                val gameLagVpnDiagnostics by viewModel.gameLagVpnDiagnostics.collectAsStateWithLifecycle()
+                val discoveredTopServersByPreset by viewModel.discoveredTopServersByPreset.collectAsStateWithLifecycle()
                 val updateDownloadedState by isUpdateDownloaded
 
                 // Automatic Location Permission Popup on App Start
@@ -309,9 +313,26 @@ class MainActivity : ComponentActivity() {
                                             analysisStatus = gameLagAnalysisStatus,
                                             report = gameLagReport,
                                             lastSavedReport = gameLagLastSavedReport,
+                                            detectedServerIps = gameLagDetectedServerIps,
+                                            captureUnavailableNote = gameLagCaptureUnavailableNote,
+                                            vpnDiagnostics = gameLagVpnDiagnostics,
+                                            discoveredTopServersByPreset = discoveredTopServersByPreset,
                                             language = language,
-                                            onStartMonitoring = { name, host ->
-                                                viewModel.startGameLagMonitoring(name, host)
+                                            onPrepareVpnPermission = { ctx ->
+                                                viewModel.prepareVpnPermissionIntent(ctx)
+                                            },
+                                            onStartMonitoring = { name, host, presetId, isCustomHost, capturePkg, unavailableNote ->
+                                                viewModel.startGameLagMonitoring(
+                                                    targetName = name,
+                                                    targetHost = host,
+                                                    presetId = presetId,
+                                                    isCustomHost = isCustomHost,
+                                                    capturePackageName = capturePkg,
+                                                    unavailableNote = unavailableNote
+                                                )
+                                            },
+                                            onClearDiscoveredServer = { presetId ->
+                                                viewModel.clearDiscoveredServerForPreset(presetId)
                                             },
                                             onStopMonitoring = { viewModel.stopGameLagMonitoring() },
                                             onResetToIdle = { viewModel.resetGameLagToIdle() },
