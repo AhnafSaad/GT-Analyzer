@@ -261,14 +261,24 @@ object GameLagReportImageGenerator {
             accentColor = Color.parseColor("#7C3AED")
         )
         val tempText = if (report.peakTempC > 0f) "${report.peakTempC}°C" else "--"
+        val cpuSummary = if (report.avgCpuMhz > 0) {
+            "CPU: ${formatCpuClockMhz(report.avgCpuMhz)}"
+        } else {
+            "CPU: N/A"
+        }
+        val thermalSummary = if (report.peakThermalHeadroomPct >= 0) {
+            "Headroom: ${report.peakThermalHeadroomPct}%"
+        } else {
+            "Thermal L${report.maxThermalStatus}"
+        }
         drawMetricBox(
             canvas = canvas,
             rect = RectF(padX + cardW + gap, y, width - padX, y + cardH),
-            label = if (language == AppLanguage.BN) "ফোনের তাপ ও RAM" else "Device Heat & RAM",
+            label = if (language == AppLanguage.BN) "ফোনের CPU, তাপ ও RAM" else "CPU, Heat & RAM",
             value = tempText,
             detail1 = "Peak RAM: ${report.peakRamPct}%  •  LowMem: ${report.lowMemoryHits}",
-            detail2 = "Thermal Level: ${report.maxThermalStatus}",
-            accentColor = if (report.peakTempC >= 42f || report.maxThermalStatus >= 2) {
+            detail2 = "$cpuSummary  •  $thermalSummary",
+            accentColor = if (report.peakTempC >= 42f || report.maxThermalStatus >= 2 || report.peakThermalHeadroomPct >= 95) {
                 Color.parseColor("#EF4444")
             } else {
                 Color.parseColor("#047857")

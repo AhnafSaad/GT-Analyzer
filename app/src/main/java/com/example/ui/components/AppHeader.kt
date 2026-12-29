@@ -131,7 +131,7 @@ fun AppHeader(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = if (language == AppLanguage.BN) "🇧🇩 বাংলা" else "🇬🇧 EN",
+                                text = if (language == AppLanguage.BN) "🇬🇧 EN" else "🇧🇩 বাংলা",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = AppColors.primary

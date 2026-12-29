@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.AppColors
@@ -71,8 +72,13 @@ fun LiveLineChart(
     }
     val minVal = if (isDbm) -100.0 else (combinedValid.minOrNull() ?: 0.0)
     val maxVal = if (isDbm) -30.0 else (combinedValid.maxOrNull() ?: 100.0).coerceAtLeast(minVal + 10.0)
-    val avgVal = cleanData.filter { it >= 0.0 }.ifEmpty { listOf(0.0) }.average()
-    val displayMax = cleanData.filter { it >= 0.0 }.maxOrNull() ?: 0.0
+    val statsSource = if (isDbm) {
+        cleanData.filter { it < 0.0 && it > -127.0 }.ifEmpty { cleanData }
+    } else {
+        cleanData.filter { it >= 0.0 }.ifEmpty { listOf(0.0) }
+    }
+    val avgVal = statsSource.average()
+    val displayMax = statsSource.maxOrNull() ?: 0.0
 
     Column(
         modifier = modifier
@@ -82,18 +88,23 @@ fun LiveLineChart(
             .border(1.dp, AppColors.border, RoundedCornerShape(AppRadius.md))
             .padding(AppSpacing.md)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = title,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = AppColors.ink
-            )
-            if (hasSecondary && (primaryLabel.isNotBlank() || secondaryLabel.isNotBlank())) {
+        if (hasSecondary && (primaryLabel.isNotBlank() || secondaryLabel.isNotBlank())) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppColors.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                )
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -113,7 +124,9 @@ fun LiveLineChart(
                                 text = secondaryLabel,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = AppColors.inkSoft
+                                color = AppColors.inkSoft,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -132,24 +145,46 @@ fun LiveLineChart(
                                 text = primaryLabel,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = AppColors.inkSoft
+                                color = AppColors.inkSoft,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
                 }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppColors.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
                         text = "Avg: ${"%.1f".format(avgVal)} $unit",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = AppColors.inkSoft
+                        color = AppColors.inkSoft,
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Text(
                         text = "Max: ${"%.1f".format(displayMax)} $unit",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = AppColors.inkMuted
+                        color = AppColors.inkMuted,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

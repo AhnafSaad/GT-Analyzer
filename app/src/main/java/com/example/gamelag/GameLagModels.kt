@@ -102,11 +102,15 @@ fun DetectedServerIp.matchServerScore(): Long {
 
 fun selectBestMatchServer(
     servers: List<DetectedServerIp>,
-    requireRealMatchRole: Boolean = false
+    requireRealMatchRole: Boolean = false,
+    allowGameTcp: Boolean = false
 ): DetectedServerIp? {
     if (servers.isEmpty()) return null
     val pool = if (requireRealMatchRole) {
-        servers.filter { classifyServerFlow(it) == ServerFlowRole.MATCH_UDP }
+        servers.filter {
+            val role = classifyServerFlow(it)
+            role == ServerFlowRole.MATCH_UDP || (allowGameTcp && role == ServerFlowRole.GAME_TCP)
+        }
     } else {
         servers
     }
@@ -120,6 +124,15 @@ fun isLikelyConfirmedMatchServer(server: DetectedServerIp): Boolean {
     val bidirectional = (server.packetsSent > 0L && server.packetsReceived > 0L) ||
         (server.bytesSent > 0L && server.bytesReceived > 0L)
     return role == ServerFlowRole.MATCH_UDP && bidirectional && (packets >= 8L || bytes >= 2048L)
+}
+
+fun isLikelyConfirmedGameTcpServer(server: DetectedServerIp): Boolean {
+    val role = classifyServerFlow(server)
+    val packets = server.packetsSent + server.packetsReceived
+    val bytes = server.bytesSent + server.bytesReceived
+    val bidirectional = (server.packetsSent > 0L && server.packetsReceived > 0L) ||
+        (server.bytesSent > 0L && server.bytesReceived > 0L)
+    return role == ServerFlowRole.GAME_TCP && bidirectional && (packets >= 4L || bytes >= 512L)
 }
 
 data class GameServerPreset(
@@ -214,6 +227,41 @@ fun defaultGameServerPresets(): List<GameServerPreset> = listOf(
             "ec2.ap-south-1.amazonaws.com"          // Mumbai backup
         ),
         packageName = null
+    ),
+    GameServerPreset(
+        id = "coc",
+        name = "Clash of Clans",
+        host = "gamea.clashofclans.com",
+        logoUrl = "https://www.google.com/s2/favicons?sz=128&domain=supercell.com",
+        candidateHosts = listOf(
+            "gamea.clashofclans.com",               // Supercell game server (TCP :9339)
+            "ec2.ap-southeast-1.amazonaws.com"      // Singapore backup
+        ),
+        packageName = "com.supercell.clashofclans"
+    ),
+    GameServerPreset(
+        id = "whatsapp",
+        name = "WhatsApp",
+        host = "g.whatsapp.net",
+        logoUrl = "https://www.google.com/s2/favicons?sz=128&domain=whatsapp.com",
+        candidateHosts = listOf(
+            "g.whatsapp.net",                       // WhatsApp chat/edge (TCP :5222 / :443, calls UDP :3478)
+            "www.whatsapp.com"
+        ),
+        packageName = "com.whatsapp",
+        altPackageNames = listOf("com.whatsapp.w4b")
+    ),
+    GameServerPreset(
+        id = "messenger",
+        name = "Messenger",
+        host = "edge-mqtt.facebook.com",
+        logoUrl = "https://www.google.com/s2/favicons?sz=128&domain=messenger.com",
+        candidateHosts = listOf(
+            "edge-mqtt.facebook.com",               // Messenger MQTT edge (TCP :5222 / :443, calls UDP :3478)
+            "graph.facebook.com"
+        ),
+        packageName = "com.facebook.orca",
+        altPackageNames = listOf("com.facebook.mlite")
     )
 )
 
@@ -255,7 +303,10 @@ data class GameLagLiveStats(
     val recentGateway: List<Double> = emptyList(),
     val recentGame: List<Double> = emptyList(),
     val lockedMatchServer: DetectedServerIp? = null,
-    val isTargetIcmpBlocked: Boolean = false
+    val isTargetIcmpBlocked: Boolean = false,
+    val latestCpuAvgMhz: Int = -1,
+    val latestCpuMaxMhz: Int = -1,
+    val latestThermalHeadroomPct: Int = -1
 )
 
 data class GameLagReport(
@@ -284,7 +335,10 @@ data class GameLagReport(
     val chartGateway60: List<Double>,
     val chartGame60: List<Double>,
     val isCheckpoint: Boolean = false,
-    val detectedServerIps: List<DetectedServerIp> = emptyList()
+    val detectedServerIps: List<DetectedServerIp> = emptyList(),
+    val avgCpuMhz: Int = -1,
+    val peakCpuMhz: Int = -1,
+    val peakThermalHeadroomPct: Int = -1
 )
 
 /**

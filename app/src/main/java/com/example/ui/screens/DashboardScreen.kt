@@ -21,11 +21,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.SignalWifiOff
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -34,8 +37,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -45,10 +50,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import com.example.data.RouterBrandDetector
 import com.example.localization.AppLanguage
 import com.example.localization.Translations
 import com.example.model.GlobalThresholds
 import com.example.model.PingMetrics
+import com.example.model.RouterBrandInfo
 import com.example.model.WifiInfoData
 import com.example.ui.components.CardContainer
 import com.example.ui.components.LiveLineChart
@@ -200,6 +207,22 @@ fun DashboardScreen(
     }
 
     val displayDbm = if (currentDbm != 0 && currentDbm != -127) currentDbm else wifiInfo.rssiDbm
+
+    // Auto-detect router brand & model on Wi-Fi connection / gateway change
+    var routerBrandInfo by remember { mutableStateOf(RouterBrandInfo()) }
+    var brandRefreshNonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(isWifiConnected, wifiInfo.gatewayIp, wifiInfo.bssid, brandRefreshNonce) {
+        if (!isWifiConnected) {
+            routerBrandInfo = RouterBrandInfo()
+            return@LaunchedEffect
+        }
+        routerBrandInfo = routerBrandInfo.copy(isDetecting = true)
+        routerBrandInfo = RouterBrandDetector.detect(
+            gatewayIp = wifiInfo.gatewayIp,
+            bssid = wifiInfo.bssid,
+            forceRefresh = brandRefreshNonce > 0
+        )
+    }
 
     // Dynamic Overall Status & Color mapping based on real-time dBm threshold rules:
     // 1. Excellent: >= -50 dBm -> Green (#10B981)
@@ -442,6 +465,77 @@ fun DashboardScreen(
                         label = Translations.tr("signalStrength", language),
                         value = if (isWifiConnected) "$displayDbm dBm" else "—"
                     )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                HorizontalDivider(color = AppColors.border.copy(alpha = 0.7f), thickness = 1.dp)
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = Translations.tr("routerBrand", language),
+                            fontSize = 11.sp,
+                            color = AppColors.inkMuted,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = when {
+                                !isWifiConnected -> "—"
+                                routerBrandInfo.isDetecting -> Translations.tr("detecting", language)
+                                routerBrandInfo.isDetected -> routerBrandInfo.displayText()
+                                else -> Translations.tr("unknownBrand", language)
+                            },
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isWifiConnected && routerBrandInfo.isDetected) AppColors.ink else AppColors.inkMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("dashboard_router_brand_text")
+                        )
+                    }
+                    if (isWifiConnected) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            if (!routerBrandInfo.isDetecting && routerBrandInfo.isDetected && routerBrandInfo.method != "NONE") {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(AppColors.primarySoft)
+                                        .border(1.dp, AppColors.primarySoftBorder, RoundedCornerShape(999.dp))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = routerBrandInfo.method,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = AppColors.primary
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (!routerBrandInfo.isDetecting) {
+                                        brandRefreshNonce++
+                                    }
+                                },
+                                modifier = Modifier.testTag("dashboard_detect_router_brand_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = Translations.tr("routerBrand", language),
+                                    tint = AppColors.inkSoft,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

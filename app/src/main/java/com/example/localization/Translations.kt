@@ -79,6 +79,9 @@ object Translations {
         "save" to mapOf(AppLanguage.BN to "সংরক্ষণ", AppLanguage.EN to "Save"),
         "cancel" to mapOf(AppLanguage.BN to "বাতিল", AppLanguage.EN to "Cancel"),
         "connectedWifi" to mapOf(AppLanguage.BN to "সংযুক্ত নেটওয়ার্ক", AppLanguage.EN to "Connected Network"),
+        "routerBrand" to mapOf(AppLanguage.BN to "রাউটার ব্র্যান্ড", AppLanguage.EN to "Router Brand"),
+        "detecting" to mapOf(AppLanguage.BN to "শনাক্ত হচ্ছে…", AppLanguage.EN to "Detecting…"),
+        "unknownBrand" to mapOf(AppLanguage.BN to "অজানা", AppLanguage.EN to "Unknown"),
         "history" to mapOf(AppLanguage.BN to "লাইভ গ্রাফ হিস্টোরি", AppLanguage.EN to "Live Graph History"),
         "gameLatency" to mapOf(AppLanguage.BN to "গেমিং সার্ভার লেটেন্সি", AppLanguage.EN to "Game Server Latency"),
         "dnsResolvers" to mapOf(AppLanguage.BN to "DoH রিজলভার পারফরম্যান্স", AppLanguage.EN to "DoH Resolver Performance"),
@@ -307,6 +310,8 @@ object Translations {
         "gameMetricLabel" to mapOf(AppLanguage.BN to "গেম পিং", AppLanguage.EN to "Game Ping"),
         "ramMetricLabel" to mapOf(AppLanguage.BN to "RAM", AppLanguage.EN to "RAM"),
         "tempMetricLabel" to mapOf(AppLanguage.BN to "তাপমাত্রা", AppLanguage.EN to "Temp"),
+        "cpuMetricLabel" to mapOf(AppLanguage.BN to "CPU", AppLanguage.EN to "CPU"),
+        "headroomLabel" to mapOf(AppLanguage.BN to "হেডরুম", AppLanguage.EN to "Headroom"),
         "batteryBannerTitle" to mapOf(
             AppLanguage.BN to "ব্যাকগ্রাউন্ড প্রোটেকশন চালু করুন",
             AppLanguage.EN to "Keep monitoring alive in background"

@@ -21,6 +21,8 @@ class PrimitiveTelemetryRingBuffer(val capacity: Int = DEFAULT_CAPACITY) {
     private val batteryTempTenthC = ShortArray(capacity)
     private val thermalStatus = ByteArray(capacity)
     private val flags = ByteArray(capacity)
+    private val cpuAvgMhz = ShortArray(capacity)
+    private val thermalHeadroomPct = ShortArray(capacity)
 
     private var writeIndex = 0
     private var count = 0
@@ -34,7 +36,9 @@ class PrimitiveTelemetryRingBuffer(val capacity: Int = DEFAULT_CAPACITY) {
         ramPct: Float,
         tempTenthC: Short,
         thermal: Byte,
-        sampleFlags: Byte
+        sampleFlags: Byte,
+        avgCpuMhz: Short = CPU_MHZ_UNAVAILABLE,
+        thermalHeadroom: Short = HEADROOM_UNAVAILABLE
     ) {
         val idx = writeIndex
         timestampsMs[idx] = timestampMs
@@ -45,6 +49,8 @@ class PrimitiveTelemetryRingBuffer(val capacity: Int = DEFAULT_CAPACITY) {
         batteryTempTenthC[idx] = tempTenthC
         thermalStatus[idx] = thermal
         flags[idx] = sampleFlags
+        cpuAvgMhz[idx] = avgCpuMhz
+        thermalHeadroomPct[idx] = thermalHeadroom
 
         writeIndex = (idx + 1) % capacity
         if (count < capacity) {
@@ -82,6 +88,8 @@ class PrimitiveTelemetryRingBuffer(val capacity: Int = DEFAULT_CAPACITY) {
         val tempOut = ShortArray(takeCount)
         val thermalOut = ByteArray(takeCount)
         val flagsOut = ByteArray(takeCount)
+        val cpuOut = ShortArray(takeCount)
+        val headroomOut = ShortArray(takeCount)
 
         val startOffset = (writeIndex - takeCount + capacity) % capacity
         for (i in 0 until takeCount) {
@@ -94,6 +102,8 @@ class PrimitiveTelemetryRingBuffer(val capacity: Int = DEFAULT_CAPACITY) {
             tempOut[i] = batteryTempTenthC[src]
             thermalOut[i] = thermalStatus[src]
             flagsOut[i] = flags[src]
+            cpuOut[i] = cpuAvgMhz[src]
+            headroomOut[i] = thermalHeadroomPct[src]
         }
 
         return TelemetrySnapshot(
@@ -104,7 +114,9 @@ class PrimitiveTelemetryRingBuffer(val capacity: Int = DEFAULT_CAPACITY) {
             ramUsedPct = ramOut,
             batteryTempTenthC = tempOut,
             thermalStatus = thermalOut,
-            flags = flagsOut
+            flags = flagsOut,
+            cpuAvgMhz = cpuOut,
+            thermalHeadroomPct = headroomOut
         )
     }
 
@@ -112,6 +124,8 @@ class PrimitiveTelemetryRingBuffer(val capacity: Int = DEFAULT_CAPACITY) {
         const val DEFAULT_CAPACITY = 3600
         const val RTT_LOSS_SENTINEL = -1f
         const val RSSI_UNAVAILABLE: Short = Short.MIN_VALUE
+        const val CPU_MHZ_UNAVAILABLE: Short = -1
+        const val HEADROOM_UNAVAILABLE: Short = -1
 
         const val FLAG_IS_WIFI: Int = 1
         const val FLAG_TCP_FALLBACK: Int = 2
@@ -127,7 +141,9 @@ class TelemetrySnapshot(
     val ramUsedPct: FloatArray,
     val batteryTempTenthC: ShortArray,
     val thermalStatus: ByteArray,
-    val flags: ByteArray
+    val flags: ByteArray,
+    val cpuAvgMhz: ShortArray = ShortArray(0),
+    val thermalHeadroomPct: ShortArray = ShortArray(0)
 ) {
     val size: Int get() = timestampsMs.size
 
@@ -140,7 +156,9 @@ class TelemetrySnapshot(
             ramUsedPct = FloatArray(0),
             batteryTempTenthC = ShortArray(0),
             thermalStatus = ByteArray(0),
-            flags = ByteArray(0)
+            flags = ByteArray(0),
+            cpuAvgMhz = ShortArray(0),
+            thermalHeadroomPct = ShortArray(0)
         )
     }
 }

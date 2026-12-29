@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Thermostat
@@ -78,6 +79,7 @@ import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.gamelag.DetectedServerIp
 import com.example.gamelag.GameCaptureDebugLog
+import com.example.gamelag.formatCpuClockMhz
 import com.example.gamelag.GameLagDiagnosisEngine
 import com.example.gamelag.GameLagLiveStats
 import com.example.gamelag.GameLagPhase
@@ -626,27 +628,6 @@ private fun IdleContent(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        OutlinedTextField(
-            value = customHost,
-            onValueChange = onCustomHostChange,
-            label = { Text(Translations.tr("customHostLabel", language), fontSize = 12.sp) },
-            placeholder = { Text(Translations.tr("customHostHint", language), fontSize = 12.sp, color = AppColors.inkMuted) },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("game_lag_host_input"),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = AppColors.primary,
-                unfocusedBorderColor = AppColors.border,
-                focusedContainerColor = AppColors.surfaceAlt,
-                unfocusedContainerColor = AppColors.surfaceAlt,
-                focusedLabelColor = AppColors.primary
-            )
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
         // Start button (slimmer 48dp height with 12dp rounded corners instead of pill)
         val gradient = Brush.linearGradient(listOf(AppColors.gradientStart, AppColors.gradientEnd))
         Box(
@@ -677,6 +658,27 @@ private fun IdleContent(
                 )
             }
         }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        OutlinedTextField(
+            value = customHost,
+            onValueChange = onCustomHostChange,
+            label = { Text(Translations.tr("customHostLabel", language), fontSize = 12.sp) },
+            placeholder = { Text(Translations.tr("customHostHint", language), fontSize = 12.sp, color = AppColors.inkMuted) },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("game_lag_host_input"),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = AppColors.primary,
+                unfocusedBorderColor = AppColors.border,
+                focusedContainerColor = AppColors.surfaceAlt,
+                unfocusedContainerColor = AppColors.surfaceAlt,
+                focusedLabelColor = AppColors.primary
+            )
+        )
     }
 
     // Last saved report preview card
@@ -721,11 +723,13 @@ private fun IdleContent(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Box(
                                 modifier = Modifier
+                                    .weight(1f, fill = false)
                                     .clip(RoundedCornerShape(AppRadius.pill))
                                     .background(vSoft)
                                     .border(1.dp, vBorder, RoundedCornerShape(AppRadius.pill))
@@ -735,13 +739,17 @@ private fun IdleContent(
                                     text = verdictTitle(lastSavedReport.verdict, language),
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = vColor
+                                    color = vColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Text(
                                 text = GameLagDiagnosisEngine.formatDuration(lastSavedReport.durationSeconds),
                                 fontSize = 11.sp,
-                                color = AppColors.inkMuted
+                                color = AppColors.inkMuted,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -980,7 +988,16 @@ private fun MonitoringContent(
         )
     }
 
-    // Collapsible Detected Game Servers card below the 4 live metric tiles
+    // Compact real CPU clock (GHz/MHz) + official Thermal Headroom card
+    LiveCpuMetricCard(
+        cpuAvgMhz = liveStats.latestCpuAvgMhz,
+        cpuMaxMhz = liveStats.latestCpuMaxMhz,
+        thermalHeadroomPct = liveStats.latestThermalHeadroomPct,
+        maxThermalStatus = liveStats.maxThermalStatus,
+        language = language
+    )
+
+    // Collapsible Detected Game Servers card below the live metric tiles
     DetectedServersLiveCard(
         detectedServerIps = detectedServerIps,
         captureUnavailableNote = captureUnavailableNote,
@@ -1787,6 +1804,115 @@ private fun LiveMetricTile(
 }
 
 @Composable
+private fun LiveCpuMetricCard(
+    cpuAvgMhz: Int,
+    cpuMaxMhz: Int,
+    thermalHeadroomPct: Int,
+    maxThermalStatus: Int,
+    language: AppLanguage
+) {
+    val hasCpu = cpuAvgMhz > 0
+    val hasHeadroom = thermalHeadroomPct >= 0
+    val headroomAccent = when {
+        hasHeadroom && thermalHeadroomPct >= 95 -> AppColors.red
+        hasHeadroom && thermalHeadroomPct >= 80 -> Color(0xFFD97706)
+        !hasHeadroom && maxThermalStatus >= 2 -> AppColors.red
+        !hasHeadroom && maxThermalStatus == 1 -> Color(0xFFD97706)
+        else -> AppColors.greenDark
+    }
+    val cpuAccent = if (hasCpu) AppColors.blue else AppColors.inkSoft
+    val cpuValueText = if (hasCpu) formatCpuClockMhz(cpuAvgMhz) else "N/A"
+    val cpuSubText = when {
+        hasCpu && cpuMaxMhz > 0 -> "Max ${formatCpuClockMhz(cpuMaxMhz)}"
+        hasCpu -> "cpufreq"
+        else -> if (language == AppLanguage.BN) "সিস্টেম সীমাবদ্ধ" else "cpufreq blocked"
+    }
+    val headroomPillText = if (hasHeadroom) {
+        "${Translations.tr("headroomLabel", language)}: $thermalHeadroomPct%"
+    } else {
+        "Thermal L$maxThermalStatus"
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("game_lag_cpu_card"),
+        shape = RoundedCornerShape(AppRadius.md),
+        color = AppColors.surface,
+        border = BorderStroke(1.dp, AppColors.border)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AppSpacing.md, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Speed,
+                    contentDescription = Translations.tr("cpuMetricLabel", language),
+                    tint = cpuAccent,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = Translations.tr("cpuMetricLabel", language),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppColors.inkSoft,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = cpuValueText,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = cpuAccent,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = cpuSubText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = AppColors.inkMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                shape = RoundedCornerShape(AppRadius.pill),
+                color = headroomAccent.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, headroomAccent.copy(alpha = 0.30f))
+            ) {
+                Text(
+                    text = headroomPillText,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = headroomAccent,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SummaryPillarCard(
     modifier: Modifier = Modifier,
     title: String,
@@ -1841,6 +1967,9 @@ private fun GameLogoBadge(
         preset.id.startsWith("codm") -> "CD"
         preset.id.startsWith("valorant") -> "V"
         preset.id.startsWith("efootball") -> "eF"
+        preset.id.startsWith("coc") -> "CoC"
+        preset.id.startsWith("whatsapp") -> "WA"
+        preset.id.startsWith("messenger") -> "MS"
         else -> preset.name.take(2).uppercase()
     }
 

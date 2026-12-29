@@ -41,12 +41,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.roundToInt
 
 class GameLagMonitorService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val configRepo = ConfigRepository()
     private val ringBuffer = PrimitiveTelemetryRingBuffer()
+    private val cpuReader = DeviceCpuReader()
     private val isStopping = AtomicBoolean(false)
 
     private var monitorJob: Job? = null
@@ -194,7 +196,7 @@ class GameLagMonitorService : Service() {
                         ?: listOf(activeTargetHost)
                 }
 
-                var lockedMatchServer: DetectedServerIp? = savedMatchServers.firstOrNull()
+                var lockedMatchServer: DetectedServerIp? = savedMatchServers.firstOrNull() ?: savedGameTcp.firstOrNull()
                 var probeHost: String
                 if (savedMatchServers.isNotEmpty()) {
                     // Use the highest-scoring real match server directly instead of picking lowest-RTT CDN
@@ -205,6 +207,7 @@ class GameLagMonitorService : Service() {
                     Log.i(TAG, "Starting on saved REAL MATCH_UDP server for $activeTargetName: ${topMatch.ip}:${topMatch.port}")
                 } else if (savedGameTcp.isNotEmpty()) {
                     val topTcp = savedGameTcp.first()
+                    lockedMatchServer = topTcp
                     activeTargetHost = topTcp.ip
                     probeHost = topTcp.ip
                     useTcpFallbackForTarget = false
@@ -220,18 +223,24 @@ class GameLagMonitorService : Service() {
                 var tick = 0
                 var maxThermalSeen = 0
                 var lastHeadroomThermal = 0
+                var lastHeadroomPct = -1
                 var headroomUnsupported = false
                 var consecutiveTargetMisses = 0
 
                 while (isActive && !isStopping.get()) {
                     val tickStart = System.currentTimeMillis()
 
-                    // Live Match Server Lock: as soon as VPN captures a confirmed bidirectional MATCH_UDP
-                    // server for the actual match, lock probing onto that real IP immediately.
+                    // Live Match Server Lock: lock onto a confirmed bidirectional MATCH_UDP server
+                    // (games/voice-video calls) or GAME_TCP server (e.g., Clash of Clans :9339, WhatsApp/Messenger :5222).
+                    // MATCH_UDP always outranks GAME_TCP in matchServerScore(), so active calls/matches upgrade automatically.
                     if (!isCustomHostSession) {
                         val liveCaptured = GameLagSessionBus.detectedServerIps.value
-                        val liveMatch = selectBestMatchServer(liveCaptured, requireRealMatchRole = true)
-                        if (liveMatch != null && isLikelyConfirmedMatchServer(liveMatch)) {
+                        val liveMatch = selectBestMatchServer(
+                            servers = liveCaptured,
+                            requireRealMatchRole = true,
+                            allowGameTcp = true
+                        )
+                        if (liveMatch != null && (isLikelyConfirmedMatchServer(liveMatch) || isLikelyConfirmedGameTcpServer(liveMatch))) {
                             val currentLocked = lockedMatchServer
                             val isNewMatchIp = currentLocked == null ||
                                 currentLocked.ip != liveMatch.ip ||
@@ -255,9 +264,10 @@ class GameLagMonitorService : Service() {
                                 probeHost = liveMatch.ip
                                 useTcpFallbackForTarget = false
                                 consecutiveTargetMisses = 0
+                                val roleLabel = classifyServerFlow(liveMatch).name
                                 Log.i(
                                     TAG,
-                                    "LOCKED LIVE MATCH SERVER: ${liveMatch.ip}:${liveMatch.port} (${liveMatch.protocol}, pkts=${liveMatch.packetsSent + liveMatch.packetsReceived})"
+                                    "LOCKED LIVE $roleLabel SERVER: ${liveMatch.ip}:${liveMatch.port} (${liveMatch.protocol}, pkts=${liveMatch.packetsSent + liveMatch.packetsReceived})"
                                 )
                             } else if (currentLocked != null && currentLocked.ip == liveMatch.ip) {
                                 lockedMatchServer = liveMatch
@@ -280,12 +290,23 @@ class GameLagMonitorService : Service() {
                             )
                         } ?: (PrimitiveTelemetryRingBuffer.RTT_LOSS_SENTINEL to false)
                     }
+                    val lockedForProbe = lockedMatchServer
+                    val targetTcpPort = if (
+                        lockedForProbe != null &&
+                        lockedForProbe.protocol.equals("TCP", ignoreCase = true) &&
+                        lockedForProbe.port in 1..65535
+                    ) {
+                        lockedForProbe.port
+                    } else {
+                        443
+                    }
                     val gameDeferred = async {
                         withTimeoutOrNull(1600L) {
                             GameLagDiagnosisEngine.probeWithFallback(
                                 host = probeHost,
                                 preferTcp = useTcpFallbackForTarget,
-                                timeoutMs = 1000
+                                timeoutMs = 1000,
+                                tcpPort = targetTcpPort
                             )
                         } ?: (PrimitiveTelemetryRingBuffer.RTT_LOSS_SENTINEL to useTcpFallbackForTarget)
                     }
@@ -329,7 +350,8 @@ class GameLagMonitorService : Service() {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !headroomUnsupported && tick % 6 == 0) {
                         try {
                             val headroom = powerManager?.getThermalHeadroom(0) ?: Float.NaN
-                            if (!headroom.isNaN()) {
+                            if (!headroom.isNaN() && headroom.isFinite() && headroom >= 0f) {
+                                lastHeadroomPct = (headroom * 100f).roundToInt().coerceIn(0, 200)
                                 lastHeadroomThermal = when {
                                     headroom > 1.0f -> 3 // Severe
                                     headroom > 0.95f -> 2 // Moderate
@@ -339,6 +361,7 @@ class GameLagMonitorService : Service() {
                             }
                         } catch (e: UnsupportedOperationException) {
                             headroomUnsupported = true
+                            lastHeadroomPct = -1
                             Log.w(TAG, "getThermalHeadroom unsupported on this device; using battery temp only.")
                         } catch (e: Exception) {
                             Log.w(TAG, "getThermalHeadroom error: ${e.message}")
@@ -349,6 +372,19 @@ class GameLagMonitorService : Service() {
                     }
                     if (thermalLevel > maxThermalSeen) {
                         maxThermalSeen = thermalLevel
+                    }
+
+                    // Real active CPU clock frequency from sysfs cpufreq (returns -1 when blocked by SELinux).
+                    val cpuReading = cpuReader.read()
+                    val avgCpuMhzShort = if (cpuReading.isAvailable) {
+                        cpuReading.avgMhz.coerceIn(1, Short.MAX_VALUE.toInt()).toShort()
+                    } else {
+                        PrimitiveTelemetryRingBuffer.CPU_MHZ_UNAVAILABLE
+                    }
+                    val headroomShort = if (lastHeadroomPct >= 0) {
+                        lastHeadroomPct.toShort()
+                    } else {
+                        PrimitiveTelemetryRingBuffer.HEADROOM_UNAVAILABLE
                     }
 
                     var flagsMask = 0
@@ -366,7 +402,9 @@ class GameLagMonitorService : Service() {
                         ramPct = ramPct,
                         tempTenthC = tempTenth,
                         thermal = thermalLevel.toByte(),
-                        sampleFlags = flagsMask.toByte()
+                        sampleFlags = flagsMask.toByte(),
+                        avgCpuMhz = avgCpuMhzShort,
+                        thermalHeadroom = headroomShort
                     )
 
                     val recent = ringBuffer.snapshotRecent(75)
@@ -389,7 +427,10 @@ class GameLagMonitorService : Service() {
                             recentGateway = recent.gatewayRttMs.map { if (it < 0f) -1.0 else it.toDouble() },
                             recentGame = recent.gameRttMs.map { if (it < 0f) -1.0 else it.toDouble() },
                             lockedMatchServer = lockedMatchServer,
-                            isTargetIcmpBlocked = targetIcmpBlocked
+                            isTargetIcmpBlocked = targetIcmpBlocked,
+                            latestCpuAvgMhz = cpuReading.avgMhz,
+                            latestCpuMaxMhz = cpuReading.maxMhz,
+                            latestThermalHeadroomPct = lastHeadroomPct
                         )
                     )
 

@@ -269,6 +269,9 @@ class ConfigRepository {
                 put("lowMemoryHits", report.lowMemoryHits)
                 put("peakTempC", report.peakTempC.toDouble())
                 put("maxThermalStatus", report.maxThermalStatus)
+                put("avgCpuMhz", report.avgCpuMhz)
+                put("peakCpuMhz", report.peakCpuMhz)
+                put("peakThermalHeadroomPct", report.peakThermalHeadroomPct)
                 put("isTcpFallback", report.isTcpFallback)
                 put("tracerouteRan", report.tracerouteRan)
                 put("controlCheckAvgMs", report.controlCheckAvgMs)
@@ -352,7 +355,10 @@ class ConfigRepository {
                 chartGateway60 = jsonArrayToDoubles(obj.optJSONArray("chartGateway60")),
                 chartGame60 = jsonArrayToDoubles(obj.optJSONArray("chartGame60")),
                 isCheckpoint = obj.optBoolean("isCheckpoint", false),
-                detectedServerIps = jsonArrayToDetectedServers(obj.optJSONArray("detectedServerIps"))
+                detectedServerIps = jsonArrayToDetectedServers(obj.optJSONArray("detectedServerIps")),
+                avgCpuMhz = obj.optInt("avgCpuMhz", -1),
+                peakCpuMhz = obj.optInt("peakCpuMhz", -1),
+                peakThermalHeadroomPct = obj.optInt("peakThermalHeadroomPct", -1)
             )
         } catch (_: Exception) {
             null

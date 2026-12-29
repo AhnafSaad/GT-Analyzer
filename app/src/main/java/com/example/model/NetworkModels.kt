@@ -12,6 +12,26 @@ data class WifiInfoData(
     val isConnected: Boolean = true
 )
 
+data class RouterBrandInfo(
+    val brand: String = "",
+    val model: String? = null,
+    val method: String = "NONE", // "UPnP", "HTTP", "OUI", "NONE"
+    val isDetecting: Boolean = false
+) {
+    val isDetected: Boolean
+        get() = brand.isNotBlank() && brand != "Unknown"
+
+    fun displayText(): String {
+        if (!isDetected) return "—"
+        val cleanModel = model?.trim().orEmpty()
+        return when {
+            cleanModel.isEmpty() -> brand
+            cleanModel.contains(brand, ignoreCase = true) -> cleanModel
+            else -> "$brand $cleanModel"
+        }
+    }
+}
+
 data class PingMetrics(
     val currentPingMs: Double = 24.0,
     val jitterMs: Double = 3.5,

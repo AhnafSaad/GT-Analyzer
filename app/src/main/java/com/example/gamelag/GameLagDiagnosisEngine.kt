@@ -161,15 +161,20 @@ object GameLagDiagnosisEngine {
     /**
      * Probes host using ICMP first, falling back cleanly to TCP :443 if ICMP fails or is blocked.
      */
-    fun probeWithFallback(host: String, preferTcp: Boolean, timeoutMs: Int = 1000): Pair<Float, Boolean> {
+    fun probeWithFallback(
+        host: String,
+        preferTcp: Boolean,
+        timeoutMs: Int = 1000,
+        tcpPort: Int = 443
+    ): Pair<Float, Boolean> {
         if (preferTcp) {
-            return tcpConnectRttMs(host, port = 443, timeoutMs = timeoutMs) to true
+            return tcpConnectRttMs(host, port = tcpPort, timeoutMs = timeoutMs) to true
         }
         val (icmpRtt, _) = pingOnceIcmp(host, timeoutSec = (timeoutMs / 1000).coerceAtLeast(1))
         if (icmpRtt >= 0f) {
             return icmpRtt to false
         }
-        val tcpRtt = tcpConnectRttMs(host, port = 443, timeoutMs = timeoutMs)
+        val tcpRtt = tcpConnectRttMs(host, port = tcpPort, timeoutMs = timeoutMs)
         return if (tcpRtt >= 0f) tcpRtt to true else LOSS to false
     }
 
@@ -444,6 +449,10 @@ object GameLagDiagnosisEngine {
         var peakTempTenth = 0
         var maxThermal = 0
         var tcpFallbackUsed = isTcpFallback
+        var cpuMhzSum = 0L
+        var cpuMhzCount = 0
+        var peakCpuMhz = -1
+        var peakThermalHeadroomPct = -1
 
         for (i in 0 until snapshot.size) {
             if (snapshot.ramUsedPct[i] > peakRamPct) peakRamPct = snapshot.ramUsedPct[i]
@@ -454,7 +463,22 @@ object GameLagDiagnosisEngine {
             if (t > peakTempTenth) peakTempTenth = t
             val th = snapshot.thermalStatus[i].toInt()
             if (th > maxThermal) maxThermal = th
+            if (i < snapshot.cpuAvgMhz.size) {
+                val mhz = snapshot.cpuAvgMhz[i].toInt()
+                if (mhz > 0) {
+                    cpuMhzSum += mhz
+                    cpuMhzCount++
+                    if (mhz > peakCpuMhz) peakCpuMhz = mhz
+                }
+            }
+            if (i < snapshot.thermalHeadroomPct.size) {
+                val h = snapshot.thermalHeadroomPct[i].toInt()
+                if (h >= 0 && h > peakThermalHeadroomPct) {
+                    peakThermalHeadroomPct = h
+                }
+            }
         }
+        val avgCpuMhz = if (cpuMhzCount > 0) (cpuMhzSum / cpuMhzCount).toInt() else -1
         val peakTempC = if (peakTempTenth > 0) (peakTempTenth / 10f) else 0f
 
         val routerElevatedForCorrelation =
@@ -531,7 +555,10 @@ object GameLagDiagnosisEngine {
             chartGateway60 = downsampleMaxPreserving(snapshot.gatewayRttMs, 60),
             chartGame60 = downsampleMaxPreserving(snapshot.gameRttMs, 60),
             isCheckpoint = isCheckpoint,
-            detectedServerIps = detectedServerIps.sortedByDescending { it.matchServerScore() }
+            detectedServerIps = detectedServerIps.sortedByDescending { it.matchServerScore() },
+            avgCpuMhz = avgCpuMhz,
+            peakCpuMhz = peakCpuMhz,
+            peakThermalHeadroomPct = peakThermalHeadroomPct
         )
     }
 
@@ -585,6 +612,9 @@ object GameLagDiagnosisEngine {
             }
             if (report.maxThermalStatus >= 2) {
                 add("thermal L${report.maxThermalStatus}")
+            }
+            if (report.peakThermalHeadroomPct >= 85) {
+                add("CPU headroom ${report.peakThermalHeadroomPct}%")
             }
             if (report.peakRamPct >= 92f) {
                 add("RAM ${report.peakRamPct}%")
@@ -710,6 +740,17 @@ object GameLagDiagnosisEngine {
         sb.appendLine("Game   -> Avg: ${report.gameStats.avgMs} ms | P95: ${report.gameStats.p95Ms} ms | Jitter: ${report.gameStats.madJitterMs} ms | Loss: ${report.gameStats.lossPct}%")
         sb.appendLine("Correlation r: ${report.pearsonR} | Co-spike ratio: ${report.coSpikeRatioPct}%")
         sb.appendLine("Device -> Peak RAM: ${report.peakRamPct}% | Peak Temp: ${report.peakTempC}°C | Thermal Level: ${report.maxThermalStatus}")
+        val cpuPart = if (report.avgCpuMhz > 0) {
+            "Avg: ${formatCpuClockMhz(report.avgCpuMhz)} (Peak: ${formatCpuClockMhz(report.peakCpuMhz)})"
+        } else {
+            "N/A (restricted)"
+        }
+        val headroomPart = if (report.peakThermalHeadroomPct >= 0) {
+            "Thermal Headroom: ${report.peakThermalHeadroomPct}%"
+        } else {
+            "Thermal Headroom: N/A"
+        }
+        sb.appendLine("CPU    -> $cpuPart | $headroomPart")
         if (report.tracerouteRan) {
             sb.appendLine("Control (1.1.1.1) -> Avg: ${report.controlCheckAvgMs} ms | Loss: ${report.controlCheckLossPct}%")
         }
